@@ -13,8 +13,7 @@
     {
       "binding": "DB",
       "database_name": "ohgetsu",
-      // `npx wrangler d1 create ohgetsu` で表示された ID に置き換える
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "54368f3c-75bd-4b0d-9291-fa834a6cff34",
       "migrations_dir": "drizzle"
     }
   ],
