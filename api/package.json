@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "wrangler dev --port 8888",
     "deploy": "wrangler deploy",
-    "types-check": "tsc --pretty --noEmit",
+    "types-check": "wrangler types >/dev/null && tsc --pretty --noEmit",
     "format:check": "prettier --check 'src/**/*.ts' 'test/**/*.ts' 'scripts/**/*.ts'",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",

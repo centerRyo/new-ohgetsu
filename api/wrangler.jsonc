@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ohgetsu-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // workers.dev の URL を使うと Cloudflare Access を通らずに API に届いてしまうので閉じる。
+  // 本番のルート（ohgetsu.com/api/*）は切り替えの日に付ける（計画の Phase 4）。
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ohgetsu",
+      // `npx wrangler d1 create ohgetsu` で表示された ID に置き換える
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "ohgetsu-images" }],
+  "vars": {
+    // 画像を配信する公開 URL（R2 に付けた独自ドメイン）
+    "IMAGES_PUBLIC_URL": "https://images.ohgetsu.com",
+    // Cloudflare Access のチームのドメイン（例: xtimmune.cloudflareaccess.com）
+    "ACCESS_TEAM_DOMAIN": "",
+    // Access アプリケーションの Application Audience (AUD) タグ
+    "ACCESS_AUD": ""
+  }
+}
