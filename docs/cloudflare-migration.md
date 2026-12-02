@@ -4,7 +4,7 @@
 
 | 段階 | 誰が | 本番への影響 |
 | --- | --- | --- |
-| A. ドメインを Cloudflare に移す | 人 | なし（中身はさくらのまま） |
+| A. ドメインを Cloudflare に移す | 人 | なし（中身はさくらのまま。メールも今までどおり）。www.ohgetsu.com がサイトに転送されるようになる |
 | B. D1・R2・Access を作る | 人 | `/admin` の手前に Access のログインが増える（Basic 認証もそのまま残る） |
 | C. 手元で動きを確かめる | 人 | なし |
 | D. データの移行と切り替え | 人と Claude | 切り替えの数時間だけ止める（別の PR で手順を足す） |
@@ -19,45 +19,82 @@
 
 1. Gandi にログイン → **Domain** → `ohgetsu.com` → **DNS Records**
 2. 「テキストで表示（Text mode）」に切り替え、全部をコピーして手元に保存する
-3. `ohgetsu.com` の **A レコードの IP アドレス**（さくらの VM）を控える。Cloudflare に正しく取り込まれたかを確かめるのに使う
 
-> メールなど Web 以外のレコードは無いと伺っています。もし MX・TXT が見つかったら、A-3 で Cloudflare にも同じものがあるかを確かめてください。
+2026-12-02 時点のレコードと、Cloudflare での扱いは次のとおりです。
+
+| 名前 | 種類 | 中身 | 何のためか | Cloudflare での扱い |
+| --- | --- | --- | --- | --- |
+| `ohgetsu.com` | A | `163.43.158.95` | さくらの VM（サイト） | 写す。**Proxied（オレンジの雲）** |
+| `ohgetsu.com` | MX ×2 | `spool.mail.gandi.net`（10）・`fb.mail.gandi.net`（50） | Gandi のメールの受信 | 写す。DNS only |
+| `ohgetsu.com` | TXT | `v=spf1 include:_mailcust.gandi.net ?all` | SPF（なりすまし対策） | 写す |
+| `_dmarc` | TXT | `v=DMARC1; p=none; pct=100;` | DMARC | 写す |
+| `gm1`〜`gm3._domainkey` | CNAME | `gm1`〜`gm3.gandimail.net` | DKIM（メールの署名） | 写す。**DNS only（灰色の雲）** |
+| `_imaps._tcp` など SRV ×5 | SRV | `mail.gandi.net` など | メールソフトの自動設定 | 写す（`.` が宛先の 2 つは、取り込めなければ省いてよい） |
+| `webmail` | CNAME | `webmail.gandi.net` | Gandi の Web メール | 写す。DNS only |
+| `_4972…`・`_5a9f…` | CNAME | `….sectigo.com` | 証明書の発行元（Sectigo）がドメインを確かめるためのもの。今は使われていない可能性が高い | 写す。DNS only（消すと何かの証明書の更新が止まるおそれがあるので、念のため残す） |
+| `www` | CNAME | `webredir.vip.gandi.net` | Gandi の転送。**今は Gandi の「駐車中」ページが出ていて、サイトに届いていない**（https はつながらない） | 写さない。A-7 で `ohgetsu.com` への転送に作り直す |
+| `api` | A | `163.43.158.95` | 使われていない。https では証明書が合わずエラーになり、リポジトリにも参照がない | **写さない**（消す）。残すと Cloudflare を通らないさくらの IP が見え、Access などを迂回されうる |
+
+> **メールのレコードは、使っているかどうかにかかわらず写してください。** Gandi のメールボックスや転送を使っていると、写し忘れたままネームサーバーを変えた時点でメールが届かなくなります。使っていなくても、写しておけば害はありません。使っていないと確かめられたら、移行が終わった後で消せます（Gandi → **Email** でメールボックスと転送の有無を確かめられます）。
 
 ### A-2. Gandi で DNSSEC が有効なら、先に無効にする
 
 **Domain** → `ohgetsu.com` → **DNSSEC** を開き、鍵が登録されていれば削除します。
-有効なままネームサーバーを変えると、名前が引けなくなり、サイトに届かなくなります。無効にした後、念のため数時間あけてから A-4 に進むのが安全です。
+有効なままネームサーバーを変えると、名前が引けなくなり、サイトにもメールにも届かなくなります。無効にした後、念のため数時間あけてから A-5 に進むのが安全です。
 
 ### A-3. Cloudflare に ohgetsu.com を追加する
 
 1. Cloudflare のダッシュボードに、xt-site-l022 と同じ **Xtimmune のアカウント**でログインする（右上のアカウントの切り替えで確かめる）
 2. **Add a domain**（ドメインを追加）→ `ohgetsu.com` を入力 → DNS レコードの自動読み込み（Quick scan）を選ぶ
 3. プランは **Free** を選ぶ
-4. 読み込まれたレコードを確かめる
-   - `ohgetsu.com` の A レコードが、A-1 で控えた IP になっていること
-   - **Proxy status がオレンジの雲（Proxied）**になっていること。灰色なら、クリックしてオレンジにする
-5. 画面に出る **2つのネームサーバー**（`xxx.ns.cloudflare.com`）を控える
+4. 画面に出る **2つのネームサーバー**（`xxx.ns.cloudflare.com`）を控える（まだ Gandi では変えない）
 
-### A-4. Gandi でネームサーバーを変える
+### A-4. レコードを A-1 の表に合わせ、TLS を設定する（ネームサーバーを変える前に）
+
+1. **DNS** → **Records** を開き、A-1 の表と 1 行ずつ見比べる
+   - 足りないものは **Add record** で足す。自動読み込みは、`_domainkey` や SRV を取りこぼすことがある
+   - `api` と `www` が読み込まれていたら、**削除**する（`www` は A-7 で作り直す）
+   - `ohgetsu.com` の A レコードだけを **Proxied**、ほかはすべて **DNS only** にする。MX と DKIM をオレンジにすると、メールが届かなくなる
+2. **SSL/TLS** → **Overview** で、暗号化のモードを **Full (strict)** にする
+   - さくらの VM にある Let's Encrypt の証明書がそのまま使われる
+   - Flexible にすると、さくらへの通信が暗号化されず、リダイレクトが繰り返されることもあるので、選ばない
+
+### A-5. Gandi でネームサーバーを変える
 
 1. Gandi → **Domain** → `ohgetsu.com` → **Nameservers**
 2. 「外部（External）」を選び、A-3 で控えた 2つを入れて保存する
-
-### A-5. TLS の設定を確かめる
-
-Cloudflare → `ohgetsu.com` → **SSL/TLS** → **Overview** で、暗号化のモードを **Full (strict)** にします。
-さくらの VM にある Let's Encrypt の証明書がそのまま使われます。Flexible にすると、さくらへの通信が暗号化されず、リダイレクトが繰り返されることもあるので、選ばないでください。
 
 ### A-6. 切り替わったことを確かめる
 
 Cloudflare の画面でドメインが **Active** になるまで待ちます（数分〜最大 24 時間）。その後、手元で次を実行します。
 
 ```sh
-dig NS ohgetsu.com +short          # *.ns.cloudflare.com が2つ出る
+dig NS ohgetsu.com +short                          # *.ns.cloudflare.com が2つ出る
 curl -sI https://ohgetsu.com | grep -i '^server'   # server: cloudflare
+dig MX ohgetsu.com +short                          # spool.mail.gandi.net と fb.mail.gandi.net が出る
+dig TXT gm1._domainkey.ohgetsu.com +short          # 何か出る（CNAME の先の値）
+dig A api.ohgetsu.com +short                       # 何も出ない
 ```
 
 ブラウザでトップページ、検索、店のページ、`/admin`（Basic 認証）が今までどおり動くことを確かめます。
+Gandi のメールを使っている場合は、外のアドレスとの間で 1 通ずつ送受信して確かめます。
+
+### A-7. www.ohgetsu.com を ohgetsu.com に転送する
+
+今は `www.ohgetsu.com` を開くと Gandi の「駐車中」ページが出ます。Cloudflare で、サイトへの転送に直します。
+
+1. **DNS** → **Records** → **Add record**：種類 `CNAME`、名前 `www`、中身 `ohgetsu.com`、**Proxied**
+2. **Rules** → **Redirect Rules** → **Create rule**
+   - 名前：`www を ohgetsu.com へ`
+   - 条件：**Hostname** が `www.ohgetsu.com` と等しい
+   - 転送先：**Dynamic**、式 `concat("https://ohgetsu.com", http.request.uri.path)`、ステータス **301**、**Preserve query string** にチェック
+
+確かめる：
+
+```sh
+curl -sI https://www.ohgetsu.com/restaurants | grep -iE '^(HTTP|location)'
+# HTTP/2 301 と location: https://ohgetsu.com/restaurants が出る
+```
 
 ---
 
