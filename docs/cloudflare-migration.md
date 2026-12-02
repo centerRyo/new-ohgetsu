@@ -4,7 +4,7 @@
 
 | 段階 | 誰が | 本番への影響 |
 | --- | --- | --- |
-| A. ドメインを Cloudflare に移す | 人 | なし（中身はさくらのまま。メールも今までどおり）。www.ohgetsu.com がサイトに転送されるようになる |
+| A. ドメインを Cloudflare に移す | 人 | 中身はさくらのまま。メールも今までどおり。ただし、切り替えた直後は、Cloudflare の証明書が発行されるまで https がエラーになることがある（A-5）。www.ohgetsu.com がサイトに転送されるようになる |
 | B. D1・R2・Access を作る | 人 | `/admin` の手前に Access のログインが増える（Basic 認証もそのまま残る） |
 | C. 手元で動きを確かめる | 人 | なし |
 | D. データの移行と切り替え | 人と Claude | 切り替えの数時間だけ止める（別の PR で手順を足す） |
@@ -55,18 +55,22 @@
    - 足りないものは **Add record** で足す。自動読み込みは、`_domainkey` や SRV を取りこぼすことがある
    - `api` と `www` が読み込まれていたら、**削除**する（`www` は A-7 で作り直す）
    - `ohgetsu.com` の A レコードだけを **Proxied**、ほかはすべて **DNS only** にする。MX と DKIM をオレンジにすると、メールが届かなくなる
+   - Add record の既定は **A・Proxied** になっている。CNAME を足すときは、Type を変え、Proxy status のスイッチを切ってから保存する
+   - Proxied の行に ⚠（This hostname is not covered by a certificate）が出るのは、この時点では正常。Cloudflare の証明書は、ドメインが Active になってから発行される
 2. **SSL/TLS** → **Overview** で、暗号化のモードを **Full (strict)** にする
    - さくらの VM にある Let's Encrypt の証明書がそのまま使われる
    - Flexible にすると、さくらへの通信が暗号化されず、リダイレクトが繰り返されることもあるので、選ばない
 
 ### A-5. Gandi でネームサーバーを変える
 
+Cloudflare の無料の証明書は、ドメインが Active になってから発行されます。そのため、Active になってから証明書ができるまでの間（たいていは数分〜十数分。上限は保証されていない）、`https://ohgetsu.com` がエラーになることがあります。**アクセスの少ない時間帯に行ってください。**
+
 1. Gandi → **Domain** → `ohgetsu.com` → **Nameservers**
 2. 「外部（External）」を選び、A-3 で控えた 2つを入れて保存する
 
 ### A-6. 切り替わったことを確かめる
 
-Cloudflare の画面でドメインが **Active** になるまで待ちます（数分〜最大 24 時間）。その後、手元で次を実行します。
+Cloudflare の画面でドメインが **Active** になるまで待ちます（数分〜最大 24 時間）。次に **SSL/TLS** → **Edge Certificates** を開き、`ohgetsu.com, *.ohgetsu.com` の証明書が **Active** になるまで待ちます。その後、手元で次を実行します。
 
 ```sh
 dig NS ohgetsu.com +short                          # *.ns.cloudflare.com が2つ出る
