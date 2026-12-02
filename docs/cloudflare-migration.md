@@ -123,6 +123,12 @@ npx wrangler whoami      # Xtimmune のアカウントが出ることを確か�
 npx wrangler d1 create ohgetsu --location apac
 ```
 
+途中で 2 つ質問されます。どちらも **no** と答えてください。
+- 設定ファイルに書き足すか（Would you like Wrangler to add it on your behalf?）：`api/wrangler.jsonc` にはもう書いてあります。yes にすると、同じ設定が別の名前でもう 1 つ増え、ファイル全体の書式も変わってしまいます
+- 手元での開発に本番の資源を使うか（connect to the remote resource）：手元では、wrangler が作る手元の D1 と R2 を使います
+
+R2 のバケットを作るとき（B-3）も、同じ質問に同じように答えます。
+
 表示された `database_id` を控えます。そのうえで、テーブルを作ります（中身は空のままです。本番のデータは D で移します）。
 
 ```sh
