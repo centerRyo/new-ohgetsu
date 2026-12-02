@@ -27,25 +27,45 @@ export interface RestaurantDto {
   /** レストラン名 */
   name: string;
   /** レストランの画像URL */
-  pic: string;
+  pic: string | null;
   /** ジャンル */
   genre: GenreDto;
   /**
    * 営業停止日時
    * @format date-time
    */
-  deletedAt: Date;
+  deletedAt: Date | null;
+}
+
+export interface ErrorDto {
+  statusCode: number;
+  message: string | string[];
+  error: string;
+}
+
+export interface MenuDto {
+  id: string;
+  name: string;
+  pic: string | null;
+  note: string | null;
+  ingredients: IngredientDto[];
 }
 
 export interface CreateRestaurantDto {
-  /** レストラン名 */
+  /**
+   * レストラン名
+   * @minLength 1
+   */
   name: string;
   /**
    * 写真
    * @format binary
    */
   pic?: File;
-  /** ジャンルID */
+  /**
+   * ジャンルID
+   * @minLength 1
+   */
   genreId: string;
   /** 営業開始フラグ */
   isOpen: boolean;
@@ -65,12 +85,10 @@ export interface UpdateRestaurantDto {
   isOpen?: boolean;
 }
 
-export interface MenuDto {
-  id: string;
-  name: string;
-  pic: string;
-  note: string;
-  ingredients: IngredientDto[];
+export interface CreateMenuDto {
+  /** @minLength 1 */
+  restaurantId: string;
+  menus: PartialMenuDto[];
 }
 
 export interface PartialMenuDto {
@@ -85,26 +103,22 @@ export interface PartialMenuDto {
   ingredientIds: string[];
 }
 
-export interface CreateMenuDto {
-  restaurantId: string;
-  menus: PartialMenuDto[];
-}
-
-export interface ParsePdfDto {
-  /** @format binary */
-  file: File;
-}
-
-export interface ParsedCellDto {
-  ingredientId?: string;
-  ingredientName: string;
-  status: 'contains' | 'contact' | 'none';
+export interface ParsePdfResultDto {
+  menus: ParsedMenuRowDto[];
+  ingredients: ParsedIngredientDto[];
+  unmatchedColumns: UnmatchedColumnDto[];
 }
 
 export interface ParsedMenuRowDto {
   name: string;
   cells: ParsedCellDto[];
   note?: string;
+}
+
+export interface ParsedCellDto {
+  ingredientId?: string;
+  ingredientName: string;
+  status: 'contains' | 'contact' | 'none';
 }
 
 export interface ParsedIngredientDto {
@@ -116,10 +130,17 @@ export interface UnmatchedColumnDto {
   headerText: string;
 }
 
-export interface ParsePdfResultDto {
-  menus: ParsedMenuRowDto[];
-  ingredients: ParsedIngredientDto[];
-  unmatchedColumns: UnmatchedColumnDto[];
+export interface ParsePdfDto {
+  /**
+   * @maxItems 100
+   * @minItems 1
+   */
+  pages: {
+    x: number;
+    y: number;
+    /** @maxLength 1000 */
+    str: string;
+  }[][];
 }
 
 export interface UpdateMenuDto {
@@ -396,7 +417,6 @@ export class HttpClient<SecurityDataType = unknown> {
 /**
  * @title ohgetsu API
  * @version 1.0
- * @contact
  *
  * ohgetsu API description
  */
@@ -439,7 +459,7 @@ export class Api<
   };
   restaurants = {
     /**
-     * @description 検索キーワードがある場合、レストラン名で部分一致検索を行う。ない場合は全件取得する
+     * @description 検索キーワードがある場合、レストラン名で部分一致検索を行う。営業停止中の店は含めない
      *
      * @tags restaurants
      * @name RestaurantsControllerFind
@@ -450,8 +470,6 @@ export class Api<
       query?: {
         /** 検索キーワード */
         search_query?: string;
-        /** 営業停止中も含むかどうか */
-        withDeleted?: boolean;
       },
       params: RequestParams = {}
     ) =>
@@ -467,16 +485,70 @@ export class Api<
      * No description
      *
      * @tags restaurants
+     * @name RestaurantsControllerFindOne
+     * @summary レストランを取得する
+     * @request GET:/restaurants/{id}
+     */
+    restaurantsControllerFindOne: (id: string, params: RequestParams = {}) =>
+      this.request<RestaurantDto, ErrorDto>({
+        path: `/restaurants/${id}`,
+        method: 'GET',
+        format: 'json',
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags restaurants
+     * @name RestaurantsControllerFindForAdmin
+     * @summary 営業停止中も含めてレストラン一覧を取得する（管理画面用）
+     * @request GET:/admin/restaurants
+     */
+    restaurantsControllerFindForAdmin: (
+      query?: {
+        /** 検索キーワード */
+        search_query?: string;
+      },
+      params: RequestParams = {}
+    ) =>
+      this.request<RestaurantDto[], ErrorDto>({
+        path: `/admin/restaurants`,
+        method: 'GET',
+        query: query,
+        format: 'json',
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags restaurants
      * @name RestaurantsControllerCreate
      * @summary レストランを作成する
-     * @request POST:/restaurants
+     * @request POST:/admin/restaurants
      */
     restaurantsControllerCreate: (
       data: CreateRestaurantDto,
       params: RequestParams = {}
     ) =>
-      this.request<RestaurantDto, any>({
-        path: `/restaurants`,
+      this.request<
+        {
+          /** レストランID */
+          id: string;
+          /** レストラン名 */
+          name: string;
+          /** レストランの画像URL */
+          pic: string | null;
+          /**
+           * 営業停止日時
+           * @format date-time
+           */
+          deletedAt: Date | null;
+        },
+        ErrorDto
+      >({
+        path: `/admin/restaurants`,
         method: 'POST',
         body: data,
         type: ContentType.FormData,
@@ -488,33 +560,32 @@ export class Api<
      * No description
      *
      * @tags restaurants
-     * @name RestaurantsControllerFindOne
-     * @summary レストランを取得する
-     * @request GET:/restaurants/{id}
-     */
-    restaurantsControllerFindOne: (id: string, params: RequestParams = {}) =>
-      this.request<RestaurantDto, any>({
-        path: `/restaurants/${id}`,
-        method: 'GET',
-        format: 'json',
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags restaurants
      * @name RestaurantsControllerUpdate
      * @summary レストランを更新する
-     * @request PATCH:/restaurants/{id}
+     * @request PATCH:/admin/restaurants/{id}
      */
     restaurantsControllerUpdate: (
       id: string,
       data: UpdateRestaurantDto,
       params: RequestParams = {}
     ) =>
-      this.request<RestaurantDto, any>({
-        path: `/restaurants/${id}`,
+      this.request<
+        {
+          /** レストランID */
+          id: string;
+          /** レストラン名 */
+          name: string;
+          /** レストランの画像URL */
+          pic: string | null;
+          /**
+           * 営業停止日時
+           * @format date-time
+           */
+          deletedAt: Date | null;
+        },
+        ErrorDto
+      >({
+        path: `/admin/restaurants/${id}`,
         method: 'PATCH',
         body: data,
         type: ContentType.FormData,
@@ -535,6 +606,7 @@ export class Api<
       query: {
         /** アレルギー情報のID */
         ingredientIds?: string[];
+        /** @minLength 1 */
         restaurantId: string;
       },
       params: RequestParams = {}
@@ -551,13 +623,47 @@ export class Api<
      * No description
      *
      * @tags menus
+     * @name MenusControllerFindOne
+     * @summary 指定されたメニューを取得する
+     * @request GET:/menus/{id}
+     */
+    menusControllerFindOne: (id: string, params: RequestParams = {}) =>
+      this.request<MenuDto, ErrorDto>({
+        path: `/menus/${id}`,
+        method: 'GET',
+        format: 'json',
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags menus
      * @name MenusControllerCreate
      * @summary アレルギー情報を含んだメニューを作成する
-     * @request POST:/menus
+     * @request POST:/admin/menus
      */
     menusControllerCreate: (data: CreateMenuDto, params: RequestParams = {}) =>
-      this.request<MenuDto[], any>({
-        path: `/menus`,
+      this.request<MenuDto[], ErrorDto>({
+        path: `/admin/menus`,
+        method: 'POST',
+        body: data,
+        type: ContentType.Json,
+        format: 'json',
+        ...params,
+      }),
+
+    /**
+     * @description ブラウザで PDF から取り出した文字と座標（ページごと）を受け取り、メニュー×アレルゲンの表を組み立てる。DBには登録しない。
+     *
+     * @tags menus
+     * @name MenusControllerParsePdf
+     * @summary アレルゲン表PDFの文字から、メニュー候補を組み立てる
+     * @request POST:/admin/menus/parse-pdf
+     */
+    menusControllerParsePdf: (data: ParsePdfDto, params: RequestParams = {}) =>
+      this.request<ParsePdfResultDto, ErrorDto>({
+        path: `/admin/menus/parse-pdf`,
         method: 'POST',
         body: data,
         type: ContentType.Json,
@@ -569,33 +675,17 @@ export class Api<
      * No description
      *
      * @tags menus
-     * @name MenusControllerFindOne
-     * @summary 指定されたメニューを取得する
-     * @request GET:/menus/{id}
-     */
-    menusControllerFindOne: (id: string, params: RequestParams = {}) =>
-      this.request<MenuDto, any>({
-        path: `/menus/${id}`,
-        method: 'GET',
-        format: 'json',
-        ...params,
-      }),
-
-    /**
-     * No description
-     *
-     * @tags menus
      * @name MenusControllerUpdate
      * @summary メニューを更新する
-     * @request PATCH:/menus/{id}
+     * @request PATCH:/admin/menus/{id}
      */
     menusControllerUpdate: (
       id: string,
       data: UpdateMenuDto,
       params: RequestParams = {}
     ) =>
-      this.request<MenuDto, any>({
-        path: `/menus/${id}`,
+      this.request<MenuDto, ErrorDto>({
+        path: `/admin/menus/${id}`,
         method: 'PATCH',
         body: data,
         type: ContentType.FormData,
@@ -604,35 +694,17 @@ export class Api<
       }),
 
     /**
-     * @description 指定したIDのメニューを物理削除する
+     * No description
      *
      * @tags menus
      * @name MenusControllerRemove
      * @summary メニューを削除する
-     * @request DELETE:/menus/{id}
+     * @request DELETE:/admin/menus/{id}
      */
     menusControllerRemove: (id: string, params: RequestParams = {}) =>
-      this.request<DeleteMenuDto, any>({
-        path: `/menus/${id}`,
+      this.request<DeleteMenuDto, ErrorDto>({
+        path: `/admin/menus/${id}`,
         method: 'DELETE',
-        format: 'json',
-        ...params,
-      }),
-
-    /**
-     * @description テキスト埋め込みのアレルゲン表PDFを座標ベースで解析し、メニュー×アレルゲンの候補を返す。DB登録はせず、フロントで確認・修正後に POST /menus で登録する。
-     *
-     * @tags menus
-     * @name MenusControllerParsePdf
-     * @summary アレルゲン表PDFを解析してメニュー候補を返す
-     * @request POST:/menus/parse-pdf
-     */
-    menusControllerParsePdf: (data: ParsePdfDto, params: RequestParams = {}) =>
-      this.request<ParsePdfResultDto, any>({
-        path: `/menus/parse-pdf`,
-        method: 'POST',
-        body: data,
-        type: ContentType.FormData,
         format: 'json',
         ...params,
       }),
