@@ -162,7 +162,9 @@ npx wrangler r2 object delete ohgetsu-images/test.png --remote
 1. ダッシュボード → **Zero Trust** を開く。初めてのときは、
    - チーム名を決める（例：`xtimmune`）。ログイン画面の URL `xtimmune.cloudflareaccess.com` になる。**このチームのドメインを控える**
    - プランは **Free**（50 人まで無料）を選ぶ
-2. **Settings** → **Authentication** → **Login methods** で **One-time PIN** が有効になっていることを確かめる（登録したメールアドレスに届くコードでログインする方式）
+2. **Integrations** → **Identity providers** に **One-time PIN** があることを確かめる（登録したメールアドレスに届くコードでログインする方式）。無ければ **Add an identity provider** → **One-time PIN** → **Add** で足す
+   - ログインの方式は、会社の Zero Trust 全体で共通です。**足すだけにして、既にある方式は消したり変えたりしない**（ほかのアプリのログインに響く）
+   - 足しても、それだけで誰かが管理画面に入れるようにはならない。入れる人は 3 の Policy で絞る
 3. **Access** → **Applications** → **Add an application** → **Self-hosted**
    - Application name：`ohgetsu admin`
    - Session duration：`24 hours`
