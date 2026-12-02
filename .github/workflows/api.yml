@@ -1,0 +1,53 @@
+name: API CI
+
+on:
+  pull_request:
+    paths:
+      - 'api/**'
+      - '.github/workflows/api.yml'
+
+concurrency:
+  group: api-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  API:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: api
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type Check
+        run: npm run types-check
+
+      - name: Format Check
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      # スキーマ（src/db/schema.ts）を変えたのに migration を作り忘れていないか
+      - name: Check migrations are up to date
+        run: |
+          npx drizzle-kit generate
+          git diff --exit-code -- drizzle || {
+            echo "::error::src/db/schema.ts に合う migration がありません。npm run db:generate を実行してコミットしてください"
+            exit 1
+          }
+          test -z "$(git status --porcelain -- drizzle)"
