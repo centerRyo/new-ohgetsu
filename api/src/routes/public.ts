@@ -29,6 +29,7 @@ export const registerPublicRoutes = (app: OpenAPIHono<AppEnv>) => {
       path: '/ingredients',
       tags: ['ingredients'],
       operationId: 'ingredientsControllerFindAll',
+      summary: '原材料を取得する',
       responses: {
         200: json(z.array(IngredientSchema), 'アレルギー情報の一覧'),
       },
@@ -42,6 +43,7 @@ export const registerPublicRoutes = (app: OpenAPIHono<AppEnv>) => {
       path: '/genres',
       tags: ['genres'],
       operationId: 'genresControllerFindAll',
+      summary: 'ジャンル一覧を取得する',
       responses: { 200: json(z.array(GenreSchema), 'ジャンルの一覧') },
     }),
     async (c) => c.json(await findAllGenres(c.var.db), 200)
