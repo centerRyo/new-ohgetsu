@@ -229,3 +229,30 @@ npm run dev
 - [ ] 公開の画面で、アレルギー情報で絞り込んだ検索ができる
 
 気づいたことがあれば、画面とその時の操作を教えてください。
+
+---
+
+## D. データを移す（練習は何度でもやり直せる）
+
+### D-1. さくらの Postgres から dump を取る
+
+dump は**リポジトリの外**に置きます（コミットしない）。DB のユーザー名はコンテナの環境変数から取るので、調べなくて構いません。
+
+```sh
+mkdir -p ~/Desktop/ohgetsu-migration
+ssh <user>@163.43.158.95 'docker exec ohgetsu-db sh -c '\''pg_dump -U "$POSTGRES_USER" --data-only --column-inserts ohgetsu'\''' > ~/Desktop/ohgetsu-migration/dump-$(date +%Y%m%d).sql
+```
+
+### D-2. D1 用の SQL に変えて、手元の D1 で確かめる
+
+```sh
+cd api
+node scripts/convert-pg-dump.mjs ~/Desktop/ohgetsu-migration/dump-YYYYMMDD.sql ~/Desktop/ohgetsu-migration/d1-YYYYMMDD.sql
+npx wrangler d1 execute ohgetsu --local --file=$HOME/Desktop/ohgetsu-migration/d1-YYYYMMDD.sql
+```
+
+- 変換では、日時を ISO 8601（末尾 Z）にし、`_ingredientsTomenus` を `menu_ingredients` にし、画像の URL を `https://images.ohgetsu.com/` に書き換えます。知らないテーブル・想定外の画像 URL・参照先の無い行があれば、止まります
+- 先に全部の行を消してから入れるので、何度流しても同じ結果になります
+- 手元の API（`npm run dev`）と本番の API の応答を比べ、店・メニュー・食材・ジャンルが一致することを確かめます（食材の並び順だけは違ってよい。もともと順番を決めていない）
+
+本番の D1 に入れる（`--remote`）のは、切り替えのとき（管理画面での更新を止めた後に取った dump で）だけです。
