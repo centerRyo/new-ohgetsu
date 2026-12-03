@@ -256,3 +256,19 @@ npx wrangler d1 execute ohgetsu --local --file=$HOME/Desktop/ohgetsu-migration/d
 - 手元の API（`npm run dev`）と本番の API の応答を比べ、店・メニュー・食材・ジャンルが一致することを確かめます（食材の並び順だけは違ってよい。もともと順番を決めていない）
 
 本番の D1 に入れる（`--remote`）のは、切り替えのとき（管理画面での更新を止めた後に取った dump で）だけです。
+
+### D-3. 画像を R2 に移す
+
+画像は数枚しかないので、rclone は使わず、公開されている URL から取ってきて同じキーで R2 に入れます。dump に出てくる URL だけを移すので、使われていない画像は移しません。
+
+```sh
+cd api
+D=~/Desktop/ohgetsu-migration; mkdir -p $D/images
+grep -o "https://s3.isk01.sakurastorage.jp/ohgetsu/[^']*" $D/dump-YYYYMMDD.sql | sort -u | while read -r u; do
+  key=${u#https://s3.isk01.sakurastorage.jp/ohgetsu/}
+  f="$D/images/$(echo "$key" | tr '/$' '__')"
+  curl -sf -o "$f" "$u" && npx wrangler r2 object put "ohgetsu-images/$key" --remote --file="$f" --content-type="$(file -b --mime-type "$f")"
+done
+```
+
+入れた後、`https://images.ohgetsu.com/<key>` がそれぞれ 200 を返し、元の画像と同じ中身であることを確かめます。同じキーで上書きするだけなので、切り替えのときにもう一度流して構いません（それまでに増えた画像も入る）。
