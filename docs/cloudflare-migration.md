@@ -2,23 +2,47 @@
 
 本番を、さくらのクラウドから Cloudflare（Xtimmune のアカウント）に移すときに、人が画面やコマンドで行う作業をまとめたものです。全体の計画と、各段階で何を作るかは PR の説明にあります。
 
+各手順には「なぜ」を添えています。Cloudflare に詳しくなくても、何のための作業かが分かるように書いています。
+
 | 段階 | 誰が | 本番への影響 |
 | --- | --- | --- |
 | A. ドメインを Cloudflare に移す | 人 | 中身はさくらのまま。メールも今までどおり。ただし、切り替えた直後は、Cloudflare の証明書が発行されるまで https がエラーになることがある（A-5）。www.ohgetsu.com がサイトに転送されるようになる |
 | B. D1・R2・Access を作る | 人 | `/admin` の手前に Access のログインが増える（Basic 認証もそのまま残る） |
 | C. 手元で動きを確かめる | 人 | なし |
-| D. データの移行と切り替え | 人と Claude | 切り替えの数時間だけ止める（別の PR で手順を足す） |
+| D. データを移す | 人と Claude | 練習の間はなし。本番の D1 と R2 に入れるのは切り替えのとき |
+| E. 切り替える | 人と Claude | 数時間だけ止める（詳しい手順は後で足す） |
+| 補足. さくらの VM を守る | 人 | なし（Postgres のポートを外から塞ぐ） |
+
+---
+
+## 先に知っておくとよい言葉
+
+| 言葉 | 意味 |
+| --- | --- |
+| ゾーン（Zone） | Cloudflare に登録した 1 つのドメイン（ここでは `ohgetsu.com`）。DNS・証明書・転送のルールなどは、ゾーンごとに設定する |
+| ネームサーバー | 「`ohgetsu.com` の住所（IP アドレス）はどこか」に答えるサーバー。今まで Gandi が答えていたのを、Cloudflare が答えるように変えるのが A |
+| Proxied（オレンジの雲）／DNS only（灰色の雲） | DNS のレコードごとの設定。Proxied にすると、通信がいったん Cloudflare を通る。そのおかげで、証明書・キャッシュ・転送・Access・Workers が効く。DNS only は住所を答えるだけで、通信は Cloudflare を通らない。メールのレコードは DNS only にする（Cloudflare はメールを中継しないため） |
+| エッジ証明書／オリジン | ブラウザから Cloudflare までの https に使うのがエッジ証明書（Cloudflare が無料で発行する）。Cloudflare の先にある本物のサーバー（今はさくらの VM）をオリジンと呼ぶ |
+| Workers | Cloudflare の上でプログラムを動かす仕組み。サーバーを持たずに済む。web（Next.js）と API（Hono）をここで動かす |
+| D1 | Workers から使うデータベース（SQLite）。Postgres の代わり |
+| R2 | 画像などのファイルの置き場所。さくらのオブジェクトストレージの代わり |
+| Zero Trust／Access | 指定したページの手前にログイン画面を置く仕組み。`/admin` を自分だけが開けるようにする。Basic 認証の代わり |
+| wrangler | Cloudflare を操作するコマンド。`npx wrangler ...` で使う |
+| binding | Worker から D1 や R2 を使うためのつなぎ。`api/wrangler.jsonc` に書く（例：`DB` という名前で D1 の `ohgetsu` を使う） |
+| migration | テーブルを作ったり変えたりする SQL。`api/drizzle/` にあり、どこまで流したかは D1 の中の `d1_migrations` テーブルに記録される |
 
 ---
 
 ## A. ドメインを Cloudflare に移す
 
-ここでは見た目も中身も変わりません。DNS と TLS の窓口が Cloudflare になるだけで、通信は今までどおりさくらの VM に届きます。
+**なぜ：** Workers・Access・R2 の独自ドメインは、どれも「ドメインが Cloudflare のゾーンになっていること」が前提です。そこで、アプリを移す前に、まず DNS の窓口だけを Cloudflare に移します。この段階では、通信の行き先は今までどおりさくらの VM です。DNS の移行とアプリの移行を分けることで、問題が起きたときに原因を切り分けやすくなります。
 
 ### A-1. Gandi の今の DNS レコードを控える
 
 1. Gandi にログイン → **Domain** → `ohgetsu.com` → **DNS Records**
 2. 「テキストで表示（Text mode）」に切り替え、全部をコピーして手元に保存する
+
+**なぜ：** Cloudflare に移った後は、Cloudflare にあるレコードだけが使われます。写し忘れたレコードは、ネームサーバーを変えた瞬間に無かったことになります。
 
 2026-12-02 時点のレコードと、Cloudflare での扱いは次のとおりです。
 
@@ -35,31 +59,43 @@
 | `www` | CNAME | `webredir.vip.gandi.net` | Gandi の転送。**今は Gandi の「駐車中」ページが出ていて、サイトに届いていない**（https はつながらない） | 写さない。A-7 で `ohgetsu.com` への転送に作り直す |
 | `api` | A | `163.43.158.95` | 使われていない。https では証明書が合わずエラーになり、リポジトリにも参照がない | **写さない**（消す）。残すと Cloudflare を通らないさくらの IP が見え、Access などを迂回されうる |
 
-> **メールのレコードは、使っているかどうかにかかわらず写してください。** Gandi のメールボックスや転送を使っていると、写し忘れたままネームサーバーを変えた時点でメールが届かなくなります。使っていなくても、写しておけば害はありません。使っていないと確かめられたら、移行が終わった後で消せます（Gandi → **Email** でメールボックスと転送の有無を確かめられます）。
+> **メールのレコードは、使っているかどうかにかかわらず写してください。** Gandi のメールボックスや転送を使っていると、写し忘れたままネームサーバーを変えた時点でメールが届かなくなります。使っていなくても、写しておけば害はありません。
+>
+> 2026-12 時点で、メールの送受信は使っていないと確かめました。移行が終わった後、次のどちらかにしてよい状態です。
+> - そのまま残す（害はない）
+> - メールのレコードを消し、「このドメインからはメールを送らない」と宣言する（SPF を `v=spf1 -all`、DMARC を `p=reject` にする）。なりすましメールに `ohgetsu.com` を使われにくくなる
 
 ### A-2. Gandi で DNSSEC が有効なら、先に無効にする
 
 **Domain** → `ohgetsu.com` → **DNSSEC** を開き、鍵が登録されていれば削除します。
-有効なままネームサーバーを変えると、名前が引けなくなり、サイトにもメールにも届かなくなります。無効にした後、念のため数時間あけてから A-5 に進むのが安全です。
+
+**なぜ：** DNSSEC は「この DNS の答えは本物か」を署名で確かめる仕組みです。Gandi の鍵が登録されたままネームサーバーを Cloudflare に変えると、Cloudflare の答えが「署名が合わない偽物」として扱われます。そうなると名前が引けなくなり、サイトにもメールにも届かなくなります。無効にした後、念のため数時間あけてから A-5 に進むのが安全です。
 
 ### A-3. Cloudflare に ohgetsu.com を追加する
 
 1. Cloudflare のダッシュボードに、xt-site-l022 と同じ **Xtimmune のアカウント**でログインする（右上のアカウントの切り替えで確かめる）
 2. **Add a domain**（ドメインを追加）→ `ohgetsu.com` を入力 → DNS レコードの自動読み込み（Quick scan）を選ぶ
+   - AI のクローラーを止めるかどうかを聞かれたら、どちらでも構いません（後から変えられます）
 3. プランは **Free** を選ぶ
 4. 画面に出る **2つのネームサーバー**（`xxx.ns.cloudflare.com`）を控える（まだ Gandi では変えない）
+
+**なぜ Xtimmune のアカウントか：** 会社のアカウントに置けば、個人の退職やアカウントの事情に左右されません。xt-site-l022 と同じ場所で管理できます。
 
 ### A-4. レコードを A-1 の表に合わせ、TLS を設定する（ネームサーバーを変える前に）
 
 1. **DNS** → **Records** を開き、A-1 の表と 1 行ずつ見比べる
-   - 足りないものは **Add record** で足す。自動読み込みは、`_domainkey` や SRV を取りこぼすことがある
+   - **自動読み込みを信用しない。** 実際に、`_domainkey`（DKIM）と sectigo の CNAME は取りこぼされ、`api` と `www` は余計に読み込まれ、CNAME は勝手に Proxied になっていた。足りないものは **Add record** で足す
    - `api` と `www` が読み込まれていたら、**削除**する（`www` は A-7 で作り直す）
    - `ohgetsu.com` の A レコードだけを **Proxied**、ほかはすべて **DNS only** にする。MX と DKIM をオレンジにすると、メールが届かなくなる
    - Add record の既定は **A・Proxied** になっている。CNAME を足すときは、Type を変え、Proxy status のスイッチを切ってから保存する
    - Proxied の行に ⚠（This hostname is not covered by a certificate）が出るのは、この時点では正常。Cloudflare の証明書は、ドメインが Active になってから発行される
 2. **SSL/TLS** → **Overview** で、暗号化のモードを **Full (strict)** にする
-   - さくらの VM にある Let's Encrypt の証明書がそのまま使われる
+   - **なぜ：** Cloudflare からさくらの VM への通信も https にして、さらに VM の証明書が本物かを確かめさせるため。さくらの VM にある Let's Encrypt の証明書がそのまま使われる
+   - 画面に「Full」とだけ出ている場合は、strict になっていない。Configure から **Full (strict)** を選び直す
    - Flexible にすると、さくらへの通信が暗号化されず、リダイレクトが繰り返されることもあるので、選ばない
+3. **SSL/TLS** → **Edge Certificates** の **Always Use HTTPS** は、**切り替えが終わるまで OFF のまま**にする
+   - **なぜ：** さくらの VM の certbot は、Let's Encrypt の証明書を更新するとき、http（80 番）で確認を受ける（`nginx/nginx.conf` の `/.well-known/acme-challenge/`）。ON にすると、その確認も Cloudflare が https に転送してしまい、証明書の更新が失敗するおそれがある。http から https への転送は今も nginx が行っているので、OFF でも困らない
+   - 切り替えた後（さくらを使わなくなった後）に ON にする
 
 ### A-5. Gandi でネームサーバーを変える
 
@@ -68,9 +104,14 @@ Cloudflare の無料の証明書は、ドメインが Active になってから�
 1. Gandi → **Domain** → `ohgetsu.com` → **Nameservers**
 2. 「外部（External）」を選び、A-3 で控えた 2つを入れて保存する
 
+**なぜ Gandi で変えるか：** ドメインを買った先（レジストラ）は Gandi のままです。「このドメインの DNS は誰に聞けばよいか」を世界に知らせているのがレジストラなので、そこで Cloudflare を指すように変えます。ドメインの更新料の支払いは、今までどおり Gandi で行います。
+
 ### A-6. 切り替わったことを確かめる
 
-Cloudflare の画面でドメインが **Active** になるまで待ちます（数分〜最大 24 時間）。次に **SSL/TLS** → **Edge Certificates** を開き、`ohgetsu.com, *.ohgetsu.com` の証明書が **Active** になるまで待ちます。その後、手元で次を実行します。
+1. Cloudflare の画面でドメインが **Active** になるまで待つ（数分〜最大 24 時間）
+2. **SSL/TLS** → **Edge Certificates** を開き、`ohgetsu.com, *.ohgetsu.com` の証明書が **Active** になるまで待つ
+   - 「Pending Validation (TXT)」と出ている間は発行の途中。確認用の TXT レコード（`_acme-challenge`）は Cloudflare が自分で用意するので、何もしなくてよい
+3. 手元で次を実行する
 
 ```sh
 dig NS ohgetsu.com +short                          # *.ns.cloudflare.com が2つ出る
@@ -81,17 +122,20 @@ dig A api.ohgetsu.com +short                       # 何も出ない
 ```
 
 ブラウザでトップページ、検索、店のページ、`/admin`（Basic 認証）が今までどおり動くことを確かめます。
-Gandi のメールを使っている場合は、外のアドレスとの間で 1 通ずつ送受信して確かめます。
+
+> 手元の Mac が古い DNS の答えを覚えていて、`curl` が「名前が引けない」と失敗することがあります。その場合は、少し待つか、`dig @1.1.1.1 ohgetsu.com` のように Cloudflare の DNS に直接聞いて確かめます。
 
 ### A-7. www.ohgetsu.com を ohgetsu.com に転送する
 
 今は `www.ohgetsu.com` を開くと Gandi の「駐車中」ページが出ます。Cloudflare で、サイトへの転送に直します。
 
 1. **DNS** → **Records** → **Add record**：種類 `CNAME`、名前 `www`、中身 `ohgetsu.com`、**Proxied**
+   - **なぜ Proxied か：** 転送のルール（次の 2）は、Cloudflare を通る通信にしか効かないため
 2. **Rules** → **Redirect Rules** → **Create rule**
    - 名前：`www を ohgetsu.com へ`
-   - 条件：**Hostname** が `www.ohgetsu.com` と等しい
-   - 転送先：**Dynamic**、式 `concat("https://ohgetsu.com", http.request.uri.path)`、ステータス **301**、**Preserve query string** にチェック
+   - 条件：**Custom filter expression** → Field **Hostname**、Operator **equals**、Value `www.ohgetsu.com`
+   - 転送先：Type **Dynamic**、Expression `concat("https://ohgetsu.com", http.request.uri.path)`、Status code **301**、**Preserve query string** にチェック
+   - **なぜ Dynamic か：** `www.ohgetsu.com/restaurants?x=1` を `ohgetsu.com/restaurants?x=1` に、パスとクエリを保ったまま転送するため。Static にすると、どのページもトップページに飛ぶ
 
 確かめる：
 
@@ -103,6 +147,8 @@ curl -sI https://www.ohgetsu.com/restaurants | grep -iE '^(HTTP|location)'
 ---
 
 ## B. D1・R2・Access を作る
+
+**なぜ：** 新しい web と API が動くための入れ物（データベース・画像の置き場所・ログインの仕組み）を、先に用意しておきます。作るだけなら、本番のサイトには影響しません（Access だけは、`/admin` の手前にログインが増えます）。
 
 A が Active になってから行います。コマンドはすべてリポジトリの `api/` で実行します。
 
@@ -117,24 +163,31 @@ npx wrangler whoami      # Xtimmune のアカウントが出ることを確か�
 
 アカウントが複数出る場合は、以降のコマンドの前に `export CLOUDFLARE_ACCOUNT_ID=<Xtimmune の Account ID>` を実行してください（違うアカウントに作ってしまうのを防ぐため）。
 
+**なぜ：** wrangler は、手元の Mac から Cloudflare を操作するためのコマンドです。ログインすると、あなたの権限で D1 や R2 を作れるようになります。これは手元での作業用です。GitHub Actions からのデプロイには、B-6 で別の鍵（API トークン）を作ります。
+
 ### B-2. D1（データベース）を作る
 
 ```sh
 npx wrangler d1 create ohgetsu --location apac
 ```
 
+`--location apac` は、データベースを置く地域をアジア太平洋にする指定です。利用者が日本にいるので、近い場所に置きます。
+
 途中で 2 つ質問されます。どちらも **no** と答えてください。
 - 設定ファイルに書き足すか（Would you like Wrangler to add it on your behalf?）：`api/wrangler.jsonc` にはもう書いてあります。yes にすると、同じ設定が別の名前でもう 1 つ増え、ファイル全体の書式も変わってしまいます
-- 手元での開発に本番の資源を使うか（connect to the remote resource）：手元では、wrangler が作る手元の D1 と R2 を使います
+- 手元での開発に本番の資源を使うか（connect to the remote resource）：手元では、wrangler が作る手元の D1 と R2 を使います。yes にすると、手元で試した操作が本番のデータを書き換えてしまいます
 
 R2 のバケットを作るとき（B-3）も、同じ質問に同じように答えます。
 
-表示された `database_id` を控えます。そのうえで、テーブルを作ります（中身は空のままです。本番のデータは D で移します）。
+表示された `database_id` を控え、`api/wrangler.jsonc` に入れます（B-5）。そのうえで、テーブルを作ります。
 
 ```sh
-# database_id を api/wrangler.jsonc に入れてから実行する（B-5）
 npx wrangler d1 migrations apply ohgetsu --remote
 ```
+
+- **なぜ今テーブルを作るか：** 中身（本番のデータ）は D で入れますが、そのためには先にテーブルが必要です。テーブルを作るだけなら、どこからも使われていないので影響はありません
+- 2 回目以降は「No migrations to apply!」と出ます。これは「もう全部流してある」という意味で、正常です。どこまで流したかは、D1 の中の `d1_migrations` テーブルに記録されています
+- `npx wrangler d1 list` の表に出る `num_tables` は、すぐには更新されないことがあります。テーブルがあるかどうかは、`npx wrangler d1 execute ohgetsu --remote --command "SELECT name FROM sqlite_master WHERE type='table'"` で確かめます
 
 ### B-3. R2（画像の置き場所）を作る
 
@@ -147,6 +200,7 @@ npx wrangler d1 migrations apply ohgetsu --remote
 
 3. 画像を配信するドメイン `images.ohgetsu.com` をバケットに付ける。ダッシュボード → **R2** → `ohgetsu-images` → **Settings** → **Custom Domains** → **Add** → `images.ohgetsu.com` を入れる
    （コマンドの場合は `npx wrangler r2 bucket domain add ohgetsu-images --domain images.ohgetsu.com --zone-id <ohgetsu.com の Zone ID> --min-tls 1.2`。Zone ID はドメインの Overview の右下にあります）
+   - **なぜ独自ドメインか：** 画像の URL を `https://images.ohgetsu.com/...` にしておけば、将来置き場所を変えても URL は変わりません。Cloudflare のキャッシュも効くので、画像の表示が速くなります
 4. **r2.dev の公開 URL は有効にしない**でください（キャッシュが効かず、レート制限もあるため）
 
 確かめる：何か 1 枚上げて、ブラウザで開けることを確かめ、確かめ終わったら消します。
@@ -159,24 +213,30 @@ npx wrangler r2 object delete ohgetsu-images/test.png --remote
 
 ### B-4. Cloudflare Access で管理画面を守る
 
+**なぜ：** 今の `/admin` は Basic 認証で守っています。Basic 認証は、1 組の ID とパスワードを知っていれば誰でも入れます。何度間違えても締め出されず、守っているのも画面だけで、さくらの API への書き込みは守っていません。Access に変えると、Cloudflare が「登録したメールアドレスに届くコード」で本人かどうかを確かめます。確かめられた人だけが、`/admin` と `/api/admin` に届くようになります。
+
 1. ダッシュボード → **Zero Trust** を開く。初めてのときは、
    - チーム名を決める（例：`xtimmune`）。ログイン画面の URL `xtimmune.cloudflareaccess.com` になる。**このチームのドメインを控える**
    - プランは **Free**（50 人まで無料）を選ぶ
+   - Xtimmune のアカウントでは、チーム `xtimmune.cloudflareaccess.com` が既にある。**チームは会社で 1 つを共有している**ので、新しく作らず、そのまま使う
 2. **Integrations** → **Identity providers** に **One-time PIN** があることを確かめる（登録したメールアドレスに届くコードでログインする方式）。無ければ **Add an identity provider** → **One-time PIN** → **Add** で足す
    - ログインの方式は、会社の Zero Trust 全体で共通です。**足すだけにして、既にある方式は消したり変えたりしない**（ほかのアプリのログインに響く）
    - 足しても、それだけで誰かが管理画面に入れるようにはならない。入れる人は 3 の Policy で絞る
 3. **Access** → **Applications** → **Add an application** → **Self-hosted**
    - Application name：`ohgetsu admin`
-   - Session duration：`24 hours`
+   - Session duration：`24 hours`（一度ログインすると、24 時間はログインし直さなくてよい）
    - 守る場所（Public hostname / Destinations）を **2つ**登録する
      - `ohgetsu.com` ／ パス `admin`
      - `ohgetsu.com` ／ パス `api/admin`
+   - **なぜ 2 つか：** 画面（`/admin`）だけを守っても、その画面が呼ぶ API（`/api/admin`）に直接送られたら書き込めてしまうため
    - Policy：名前 `ohgetsu admin`、Action **Allow**、Include → **Emails** → 自分のメールアドレス**だけ**
 4. 作ったアプリケーションの **Overview** で、**Application Audience (AUD) Tag** を控える
+   - 画面で見つからない場合は、ログアウトした状態で `https://ohgetsu.com/admin` を開き、ログイン画面の URL に付いている `kid=` の後ろの 64 文字を控える。これも同じ値です
+   - **なぜ AUD が要るか：** Access を通った通信には、Cloudflare が署名した「通行証」（JWT）が付きます。API は、その通行証が「このアプリ（AUD）宛てに、このチーム（チームのドメイン）が出したもの」かを確かめます。こうしておけば、万一 Access を通らずに API に届く道があっても、書き込みは拒否されます
 
 確かめる：ブラウザで `https://ohgetsu.com/admin/restaurants` を開くと、Cloudflare のログイン画面が出ます。コードでログインした後、今までの Basic 認証が出て、管理画面が使えます。Basic 認証は、切り替えの日に外します。
 
-> 注意：今のさくらの API（`/api/restaurants` への POST など）は、まだ誰でも書き込める状態のままです。これは切り替えで新しい API（`/api/admin/*`）に移ると直ります。
+> 注意：今のさくらの API（`/api/restaurants` への POST など）は、`/api/admin` の下にないので、Access では守られず、まだ誰でも書き込める状態のままです。これは切り替えで新しい API（`/api/admin/*`）に移ると直ります。
 
 ### B-5. 控えた値を Claude に渡す（または自分で書く）
 
@@ -188,21 +248,41 @@ npx wrangler r2 object delete ohgetsu-images/test.png --remote
 | Access のチームのドメイン | `xtimmune.cloudflareaccess.com` | `vars.ACCESS_TEAM_DOMAIN` |
 | Access の AUD | 64 文字の英数字 | `vars.ACCESS_AUD` |
 
+**なぜ秘密ではないか：** どれも「どこを指すか」を表す名前で、これだけでは何もできません。D1 を操作するには API トークン（B-6）が、管理画面に入るには Access のログインが要ります。
+
 ### B-6. GitHub Actions からデプロイするための API トークン（切り替えの前までに）
 
-1. ダッシュボード → 右上のアイコン → **My Profile** → **API Tokens** → **Create Token**
-2. テンプレート **Edit Cloudflare Workers** を選び、権限に **Account → D1 → Edit** を足す
-   - Account Resources：Xtimmune のアカウントだけ
-   - Zone Resources：`ohgetsu.com` だけ
-3. 作ったトークンを、GitHub のリポジトリ → **Settings** → **Secrets and variables** → **Actions** に登録する
-   - `CLOUDFLARE_API_TOKEN`：作ったトークン
-   - `CLOUDFLARE_ACCOUNT_ID`：B-1 で控えた Account ID
+**なぜ：** main に push したとき、GitHub Actions が自動でテストし、Workers にデプロイし、D1 に migration を流すようにします。GitHub のサーバーには B-1 のログインが無いので、代わりに「この操作だけしてよい」という鍵（API トークン）を渡します。権限を必要な分だけに絞っておけば、万一漏れても被害はその範囲に収まります。
+
+1. ダッシュボード → 右上の人のアイコン → **My Profile** → 左の **API Tokens** → **Create Token**
+2. テンプレートの一覧から **Edit Cloudflare Workers** の **Use template** を押す
+3. **Permissions** に 1 行足す：**Add more** → `Account` ／ `D1` ／ `Edit`
+   - **なぜ：** テンプレートには、Workers のデプロイと、ルートの設定に要る権限は入っています。ただ、D1 に migration を流す権限が入っていないため
+4. **Account Resources**：`Include` ／ **Xtimmune のアカウント**（`All accounts` にしない）
+5. **Zone Resources**：`Include` ／ `Specific zone` ／ **`ohgetsu.com`**（`All zones` にしない）
+   - **なぜ絞るか：** 同じアカウントに xt-site-l022 など会社のほかのサイトがあるため。このトークンで触れるのを ohgetsu だけにしておきます
+6. **Client IP Address Filtering** は空欄のまま。**TTL** も空欄（期限なし）で構いません
+   - GitHub Actions のサーバーの IP アドレスは毎回変わるので、IP では絞れません
+   - 期限を付ける場合は、切れた日にデプロイが失敗するので、カレンダーに入れておいてください
+7. **Continue to summary** → 内容を確かめて **Create Token**
+8. 表示されたトークンを**その場でコピー**する。**この画面を閉じると、二度と表示されません**（なくしたら作り直す）
+   - 画面に出る `curl ... /user/tokens/verify` のコマンドを手元で実行し、`"status": "active"` が出れば有効です
+9. GitHub のリポジトリ → **Settings** → **Secrets and variables** → **Actions** → **New repository secret** で、2 つ登録する
+
+   | Name | Secret |
+   | --- | --- |
+   | `CLOUDFLARE_API_TOKEN` | 8 でコピーしたトークン |
+   | `CLOUDFLARE_ACCOUNT_ID` | Xtimmune の Account ID（B-1 の `wrangler whoami`、またはダッシュボードのドメインの Overview の右下にある） |
+
+- トークンは、チャット・Issue・コミットに**貼らない**でください。貼ってしまったら、API Tokens の画面で **Roll**（作り直し）か削除をします
+- このトークンは、**作った人の Cloudflare のアカウントに結びつきます**。作った人が会社のアカウントから外れると、トークンも使えなくなり、デプロイが止まります。そのときは、別の人が作り直して Secret を差し替えます
+- 後で足りない権限が分かったら（例：ステージング用のドメインの設定）、トークンの **Edit** から権限を足せます。Secret の差し替えは要りません
 
 ---
 
 ## C. 手元で動きを確かめる
 
-新しい API と web を手元でつないで、管理画面を一通り触ります。特に **PDF の取り込みは、文字の取り出しをブラウザに移した**ので、実際のアレルゲン表 PDF で確かめてください（自動テストには実物の PDF を入れていません）。
+**なぜ：** 本番に出す前に、新しい API と web を手元でつないで、管理画面を一通り触ります。特に **PDF の取り込みは、文字の取り出しをブラウザに移した**ので、実際のアレルゲン表 PDF で確かめてください（自動テストには実物の PDF を入れていません）。
 
 ```sh
 # 1つめのターミナル：API（http://localhost:8888/api）
@@ -220,6 +300,9 @@ npm run dev
 
 `web/.env.local` の `NEXT_PUBLIC_BACKEND_URL` は、**`http://localhost:8888/api`** に書き換えてください（NestJS のときは `http://localhost:8888` でした。新しい API は `/api` の下にあります）。ほかの行はそのままで構いません。
 
+- 手元の D1 と R2 は、`api/.wrangler/` の中にあるファイルです。本番の D1 と R2 には触りません
+- web の `npm run dev` を動かすと、`web/src/lib/$path.ts` の書式が変わることがあります（自動で作られるファイルのため）。中身は同じなので、コミットせずに `git checkout` で戻して構いません
+
 確かめること：
 
 - [ ] `/admin/restaurants` で店を作れる（画像あり・なし）。営業停止にした店も一覧に出る
@@ -234,14 +317,20 @@ npm run dev
 
 ## D. データを移す（練習は何度でもやり直せる）
 
+**なぜ練習するか：** 切り替えの日に初めてデータを移すと、変換の失敗に気づいたときにはサイトが止まっています。先に本物のデータで変換と確認を済ませておけば、当日は同じ手順を流し直すだけで済みます。練習では、手元の D1 にだけ入れるので、本番には影響しません。
+
 ### D-1. さくらの Postgres から dump を取る
 
-dump は**リポジトリの外**に置きます（コミットしない）。DB のユーザー名はコンテナの環境変数から取るので、調べなくて構いません。
+dump は、データベースの中身をまるごと SQL の文に書き出したファイルです。
 
 ```sh
 mkdir -p ~/Desktop/ohgetsu-migration
 ssh <user>@163.43.158.95 'docker exec ohgetsu-db sh -c '\''pg_dump -U "$POSTGRES_USER" --data-only --column-inserts ohgetsu'\''' > ~/Desktop/ohgetsu-migration/dump-$(date +%Y%m%d).sql
 ```
+
+- dump は**リポジトリの外**に置きます（コミットしない）。店やメニューのデータが入っているためです
+- DB のユーザー名は、コンテナの環境変数（`POSTGRES_USER`）からその場で取るので、調べなくて構いません。引用符を重ねているのは、`$POSTGRES_USER` を手元の Mac ではなくコンテナの中で展開させるためです
+- `--data-only` はテーブルの形を含めず中身だけを、`--column-inserts` は 1 行ずつ列の名前付きの INSERT 文で書き出す指定です。テーブルの形は D1 側の migration で作ってあり、列の名前があれば変換スクリプトが列を取り違えません
 
 ### D-2. D1 用の SQL に変えて、手元の D1 で確かめる
 
@@ -251,15 +340,25 @@ node scripts/convert-pg-dump.mjs ~/Desktop/ohgetsu-migration/dump-YYYYMMDD.sql ~
 npx wrangler d1 execute ohgetsu --local --file=$HOME/Desktop/ohgetsu-migration/d1-YYYYMMDD.sql
 ```
 
-- 変換では、日時を ISO 8601（末尾 Z）にし、`_ingredientsTomenus` を `menu_ingredients` にし、画像の URL を `https://images.ohgetsu.com/` に書き換えます。知らないテーブル・想定外の画像 URL・参照先の無い行があれば、止まります
-- 先に全部の行を消してから入れるので、何度流しても同じ結果になります
-- 手元の API（`npm run dev`）と本番の API の応答を比べ、店・メニュー・食材・ジャンルが一致することを確かめます（食材の並び順だけは違ってよい。もともと順番を決めていない）
+**なぜ変換が要るか：** Postgres と D1（SQLite）では、日時の書き方や、テーブルの名前が少し違うためです。変換スクリプトは次のことをします。
 
-本番の D1 に入れる（`--remote`）のは、切り替えのとき（管理画面での更新を止めた後に取った dump で）だけです。
+- 日時を ISO 8601（例：`2025-12-29T07:31:54.280Z`）にする。新しい API はこの形で日時を保存するため
+- Prisma が自動で作っていた中間テーブル `_ingredientsTomenus`（列 `A` が食材、`B` がメニュー）を、名前の分かりやすい `menu_ingredients` にする
+- 画像の URL を、さくらのオブジェクトストレージから `https://images.ohgetsu.com/` に書き換える（画像のキーはそのまま）
+- 知らないテーブル・想定外の画像 URL・参照先の無い行があれば、そこで止まる。黙って欠けたデータを入れないため
+- 先に全部の行を消してから入れるので、何度流しても同じ結果になる
+
+確かめること：
+
+- テーブルごとの行数が、dump の INSERT の数と一致する（2026-12-03 の dump では、ジャンル 112・食材 28・店 3・メニュー 82・食材とメニューの紐付け 347）
+- 手元の API（`npm run dev`）と本番の API（`https://ohgetsu.com/api/...`）の応答が一致する。ジャンル・食材・店の一覧、店の詳細、店ごとのメニュー、アレルギーでの絞り込み、メニューの詳細を比べる
+  - 画像の URL のドメインと、メニューに付いた食材の**並び順**だけは違ってよい（並び順は、今の本番ももともと決めていない）
+
+本番の D1 に入れる（`--remote`）のは、E の切り替えのとき（管理画面での更新を止めた後に取った dump で）だけです。
 
 ### D-3. 画像を R2 に移す
 
-画像は数枚しかないので、rclone は使わず、公開されている URL から取ってきて同じキーで R2 に入れます。dump に出てくる URL だけを移すので、使われていない画像は移しません。
+画像は数枚しかないので、rclone などの道具は使わず、公開されている URL から取ってきて同じキーで R2 に入れます。dump に出てくる URL だけを移すので、どこからも使われていない画像は移しません。
 
 ```sh
 cd api
@@ -271,4 +370,57 @@ grep -o "https://s3.isk01.sakurastorage.jp/ohgetsu/[^']*" $D/dump-YYYYMMDD.sql |
 done
 ```
 
-入れた後、`https://images.ohgetsu.com/<key>` がそれぞれ 200 を返し、元の画像と同じ中身であることを確かめます。同じキーで上書きするだけなので、切り替えのときにもう一度流して構いません（それまでに増えた画像も入る）。
+- **なぜキーを変えないか：** D-2 で、DB の画像の URL は「ドメインだけを変え、キーはそのまま」に書き換えています。キーを変えると、DB の URL と R2 の画像が合わなくなります
+- 古い画像には、キーに `$` が付いたもの（例：`restaurants/$1766993569707-...`）があります。昔のコードの書き間違いでできたものですが、そのまま移せば表示に問題はありません
+- 入れた後、`https://images.ohgetsu.com/<key>` がそれぞれ 200 を返し、元の画像と同じ中身であることを確かめます
+- R2 に画像を入れても、今のサイトはさくらの画像を使い続けるので、影響はありません。同じキーで上書きするだけなので、切り替えのときにもう一度流して構いません（それまでに増えた画像も入る）
+
+2026-12-03 に、その時点の 9 枚を移し、全部が元と同じ中身で表示されることを確かめました。
+
+---
+
+## E. 切り替える（詳しい手順は後で足す）
+
+おおまかな流れだけを書いておきます。ステージング（`stg.ohgetsu.com`）で通して確かめた後に、詳しい手順を足します。
+
+1. 管理画面での更新を止める
+2. D-1・D-2（`--remote` で本番の D1 に入れる）・D-3 を流し直す
+3. Workers を `ohgetsu.com/*` と `ohgetsu.com/api/*` に付ける。これで、通信がさくらではなく Workers に届くようになる
+4. 公開の画面・検索・画像・ブログ・`/admin`（Access のログインが出ること）・店の作成と更新・PDF の取り込みを確かめる
+5. **SSL/TLS** → **Edge Certificates** → **Always Use HTTPS** を ON にする（A-4 の 3 を参照）
+6. 戻すとき：Workers のルートを外せば、さくらに戻る（さくらの DB は、更新を止めた時点のまま残っている）
+
+---
+
+## 補足. さくらの VM の Postgres を外から塞ぐ
+
+2026-12-03 に、さくらの VM の **5432 番（Postgres）がインターネットから誰でも接続できる**状態だと分かりました。Docker の `-p 5432:5432` で公開されていたためです（`.github/workflows/deploy-nginx-db.yml`）。Docker のポート公開は VM の中のファイアウォール（ufw）を素通りするので、VM の外にある **さくらのパケットフィルタ**で塞ぎました。
+
+**なぜ移行の途中でも塞ぐか：** さくらの VM は、切り替えの後も 1〜2 週間は動かしておきます。その間ずっと、DB のパスワードを総当たりで試され続けるおそれがあるためです。
+
+手順（さくらのクラウドのコントロールパネル）：
+
+1. VM と同じゾーン（ohgetsu は **東京第2ゾーン**）を選ぶ。パケットフィルタはゾーンごとにあり、別のゾーンで作ったものは VM に付けられない
+2. **ネットワーク** → **パケットフィルタ** → **追加**。ルールのコピー元は「なし」、名前は `ohgetsu-block-db`
+3. 作ったパケットフィルタを開き、ルールを**この順で** 2 つ入れて、**保存（反映）を押す**
+
+   | 順 | プロトコル | 送信元 | 宛先ポート | アクション |
+   | --- | --- | --- | --- | --- |
+   | 1 | `tcp` | 空欄（すべて） | `5432` | 拒否 |
+   | 2 | `ip` | 空欄（すべて） | ― | 許可 |
+
+   - パケットフィルタは、ルールを上から順に見て、どれにも当てはまらない通信は捨てます。2 の「全部許可」を忘れると、サイトも SSH も止まります
+   - 順番が逆だと、1 行目の「全部許可」に先に当てはまり、5432 番が塞がれません
+   - 保存を押さないと、ルールは効きません（実際に、保存し忘れて塞がっていなかったことがあった）
+4. **サーバ** → `ohgetsu` → **NIC** タブ → 共有セグメントの行の右端の ▼ → パケットフィルタを `ohgetsu-block-db` にする。再起動は要りません
+   - 同じゾーンにある別のサーバ（zasso lens）の NIC には付けない
+
+確かめる：
+
+```sh
+nc -z -G 5 163.43.158.95 5432 && echo open || echo closed   # closed
+nc -z -G 5 163.43.158.95 22   && echo open || echo closed   # open
+curl -s -o /dev/null -w "%{http_code}\n" https://ohgetsu.com/api/genres   # 200
+```
+
+server から DB への接続は、VM の中の Docker のネットワークを通るので、パケットフィルタの影響を受けません。サイトや SSH がつながらなくなったら、NIC の画面でパケットフィルタを「なし」に戻せば、すぐに元に戻ります。さくらを解約するときに、パケットフィルタも一緒に消します。
