@@ -11,7 +11,8 @@
 | C. 手元で動きを確かめる | 人 | なし |
 | D. データを移す | 人と Claude | なし。本番の D1 と R2 は、切り替えまでどこからも使われていない |
 | E. ステージングで通して確かめる | 人と Claude | なし（`stg.ohgetsu.com` で、新しい web と API を本物のデータで動かす） |
-| F. 切り替える | 人と Claude | 数時間だけ止める（詳しい手順は後で足す） |
+| F. 切り替える | 人と Claude | 見る人にはほぼ止まらない。管理画面での更新を 30 分〜1 時間止める |
+| G. 片付ける | 人と Claude | なし（切り替えから 1〜2 週間後。これ以降はさくらに戻せない） |
 | 補足. さくらの VM を守る | 人 | なし（Postgres のポートを外から塞ぐ） |
 
 ---
@@ -435,17 +436,151 @@ Access を足す前でも、`stg.ohgetsu.com/api/admin/*` は通行証が無い�
 
 ---
 
-## F. 切り替える（詳しい手順は後で足す）
+## F. 切り替える
 
-おおまかな流れだけを書いておきます。
+**何が起きるか：** `ohgetsu.com` の DNS（さくらの VM を指す A レコード）はそのままにして、Workers に `ohgetsu.com/*` と `ohgetsu.com/api/*` のルートを足します。ルートが付いた瞬間から、`ohgetsu.com` への通信は Cloudflare の中で Worker が受け取り、さくらの VM には届かなくなります。ルートを外せば、すぐにさくらに戻ります。
 
-1. 管理画面での更新を止める
-2. D-1・D-2（`--remote` で本番の D1 に入れる）・D-3 を流し直す
-3. `web/wrangler.jsonc` と `api/wrangler.jsonc` の `routes` に `ohgetsu.com/*` と `ohgetsu.com/api/*` を足して、デプロイする。これで、通信がさくらではなく Workers に届くようになる
-4. 公開の画面・検索・画像・ブログ・`/admin`（Access のログインが出ること）・店の作成と更新・PDF の取り込みを確かめる
-5. **SSL/TLS** → **Edge Certificates** → **Always Use HTTPS** を ON にする（A-4 の 3 を参照）
-6. 戻すとき：Workers のルートを外せば、さくらに戻る（さくらの DB は、更新を止めた時点のまま残っている）
-7. 落ち着いたら：PR を main にマージし、`deploy.yml` の移行のブランチの行を消す。さくら向けの workflow（`deploy-*.yml`）も消す（残すと、main への push のたびに古い仕組みでさくらにデプロイされる）
+**止まる時間：** 見る人にとっては、ほぼ止まりません。ルートが付くまではさくらが、付いた後は Workers が答えるためです。止めるのは**管理画面での更新**だけで、dump を取ってから切り替え終わるまで（30 分〜1 時間）です。その間にさくらで更新すると、その分は新しい D1 に移りません。
+
+**かかる時間：** 準備を除いて 30 分〜1 時間。アクセスの少ない時間帯に行います。
+
+**役割：** 画面での操作（ダッシュボード、ブラウザでの確認）は人、コマンドと確認は Claude が行えます。以下では、どちらが行ってもよい手順には担当を書いていません。
+
+### F-0. 前日までの準備
+
+- [ ] `feat/cloudflare-api` の最新が stg にデプロイされていて、GitHub Actions の `deploy.yml` が成功している
+- [ ] `npx wrangler whoami` で Xtimmune のアカウントにログインできる（`api/` で実行）
+- [ ] さくらの VM に SSH できる（D-1 の dump に使う）
+- [ ] Cloudflare のダッシュボードにログインできる（戻すときに使う）
+- [ ] 戻し方（F-7）を読んでおく
+
+### F-1. 管理画面での更新を止める
+
+ここから F-6 が終わるまで、さくらの管理画面で店やメニューを変えないでください。
+
+### F-2. いまの D1 の時点を控える
+
+```sh
+cd api
+npx wrangler d1 time-travel info ohgetsu
+```
+
+表示された **bookmark** を控えます。**なぜ：** D1 は、過去 30 日の任意の時点に戻せます（Time Travel）。データを入れ替えた後に問題が見つかったとき、この bookmark を使って入れ替える前の状態に戻せます。
+
+### F-3. データを移す
+
+D-1・D-2・D-3 を、そのとおりに流します。違うのは次の 2 点だけです。
+
+- D-2 では、`--local` で確かめた後、**`--remote --yes`** でも流す（本番の D1 に入れる。stg で試したデータはここで消える）
+- D-3 は、この日の dump を使う（それまでに増えた画像も入る）
+
+入れた後、本番の D1 の行数が dump の INSERT の数と一致することを確かめます。
+
+```sh
+npx wrangler d1 execute ohgetsu --remote --command "SELECT (SELECT count(*) FROM restaurants) r, (SELECT count(*) FROM menus) m, (SELECT count(*) FROM menu_ingredients) mi, (SELECT count(*) FROM genres) g, (SELECT count(*) FROM ingredients) i"
+```
+
+stg の API の応答が、さくらの API と一致することも確かめます（D-2 と同じ比べ方。URL を `https://stg.ohgetsu.com/api/...` にする）。**ここまでは、本番のサイトは何も変わっていません。** 問題があれば、ここで止めて延期できます。
+
+### F-4. Workers に ohgetsu.com のルートを足す
+
+`web/wrangler.jsonc` と `api/wrangler.jsonc` の `routes` に、本番のルートを 1 行ずつ足します（stg のルートは残す）。
+
+```jsonc
+// web/wrangler.jsonc
+"routes": [
+  { "pattern": "stg.ohgetsu.com/*", "zone_name": "ohgetsu.com" },
+  { "pattern": "ohgetsu.com/*", "zone_name": "ohgetsu.com" }
+],
+
+// api/wrangler.jsonc
+"routes": [
+  { "pattern": "stg.ohgetsu.com/api/*", "zone_name": "ohgetsu.com" },
+  { "pattern": "ohgetsu.com/api/*", "zone_name": "ohgetsu.com" }
+],
+```
+
+コミットして `feat/cloudflare-api` に push すると、GitHub Actions がテストの後にデプロイします（3 分ほど）。**API の Worker が先にルートを持ち、数十秒後に web の Worker が続きます。** その間の数十秒は、`/api/*` が新しい API、それ以外のページがさくら、という状態になります。さくらの画面は、新しい API の公開の GET をそのまま使えるので（応答が同じことを D-2 で確かめた）、見る人への影響は、メニューの詳細の食材のアイコンがその数十秒だけ出ない程度です。
+
+- **`/api/admin/*` 以外の書き込み口が消える：** さくらの API の書き込み（`POST /api/restaurants` など、Access で守られていなかったもの）は、新しい API には無いので 404 になります。B-4 の注意はここで解消します
+- ブラウザで古いページを開いたままの人は、画面を切り替えたときに表示が崩れることがあります（古いページが、もう無いファイルを読もうとするため）。再読み込みで直ります
+
+### F-5. Always Use HTTPS を ON にする
+
+**SSL/TLS** → **Edge Certificates** → **Always Use HTTPS** を ON にします。
+
+**なぜここで：** これまでは、さくらの nginx が http を https に転送していました。ルートが付いた後は通信が nginx に届かないので、Cloudflare に転送させます。A-4 で OFF にしていた理由（さくらの certbot の更新）は、さくらに通信が届かなくなったので無くなりました。
+
+```sh
+curl -sI http://ohgetsu.com/restaurants | grep -iE '^(HTTP|location)'
+# HTTP/1.1 301 と location: https://ohgetsu.com/restaurants が出る
+```
+
+### F-6. 確かめる
+
+**Workers が答えているか**（画像の URL で見分けられる。さくらはさくらのストレージ、新しい API は `images.ohgetsu.com` を返す）：
+
+```sh
+curl -s https://ohgetsu.com/api/restaurants | grep -o 'https://[^/"]*' | sort -u
+# https://images.ohgetsu.com だけが出る
+```
+
+**ブラウザで（Claude はコマンドで同じことを確かめる）：**
+
+- [ ] トップ・検索（アレルギーでの絞り込み）・店・メニューの詳細（食材のアイコン）・ブログが出る。店とメニューの画像が出る
+- [ ] `https://www.ohgetsu.com/restaurants` が `https://ohgetsu.com/restaurants` に転送される
+- [ ] `https://ohgetsu.com/admin/restaurants` で Access のログインが出て、ログイン後に管理画面が使える
+- [ ] 管理画面で店を 1 つ編集して保存できる（確かめたら元に戻す）
+- [ ] `https://ohgetsu.com/api/admin/restaurants` を、ログインしていない状態（シークレットウィンドウ）で開くと Access のログインに転送される
+- [ ] Google Analytics のリアルタイムに、自分のアクセスが出る
+
+ここまで終われば、管理画面での更新を再開して構いません（新しい管理画面で行う）。
+
+### F-7. 戻すとき
+
+**どんなときに戻すか：** F-6 で、公開の画面が出ない・データが欠けているなど、すぐに直せない問題が見つかったとき。
+
+1. Cloudflare のダッシュボード → **Workers & Pages** → `ohgetsu-web` → **Settings** → **Domains & Routes** で、`ohgetsu.com/*` のルートを削除する。`ohgetsu-api` の `ohgetsu.com/api/*` も同じように削除する
+   - **なぜダッシュボードで：** コードを直して push すると、テストとデプロイで数分かかります。ダッシュボードなら数十秒で戻せます。戻した後で、`wrangler.jsonc` からもルートを消してコミットします（残すと、次のデプロイでまたルートが付く）
+2. **Always Use HTTPS** を OFF に戻す（さくらの certbot のため）
+3. `curl -s https://ohgetsu.com/api/restaurants | grep -o 'https://[^/"]*' | sort -u` で、さくらのストレージの URL が出ることを確かめる
+
+- さくらの DB は、F-1 で更新を止めた時点のまま残っています。**切り替えた後に新しい管理画面で行った更新は、さくらには戻りません**（戻した後に、さくらの管理画面でやり直す）
+- 新しい D1 を入れ替える前に戻したいときは、F-2 の bookmark で `npx wrangler d1 time-travel restore ohgetsu --bookmark=<bookmark>` を実行します
+
+### F-8. 切り替えた後の 1 週間
+
+- 毎日 1 回、**Workers & Pages** → `ohgetsu-web` と `ohgetsu-api` → **Observability**（または **Metrics**）で、エラーが増えていないかを見る。特に `Error 1102`（CPU 時間の上限超過。E-3 の「Workers のプランについて」）が出ていたら、Workers Paid（月 $5）にする
+- 問題が無ければ、G の片付けに進む
+
+---
+
+## G. 片付ける（切り替えから 1〜2 週間後）
+
+**なぜ待つか：** 切り替えた直後に問題が見つかったとき、すぐにさくらに戻せるようにするためです。片付けると、さくらに戻すことはできなくなります。
+
+**コードの片付け（Claude が `feat/cloudflare-api` で行う）：**
+
+- [ ] さくら向けの workflow（`deploy-web.yml`・`deploy-server.yml`・`deploy-nginx-db.yml`）と `server.yml` を消す。**main にマージする前に消すこと。** 残したままマージすると、main への push でさくらに古い仕組みのデプロイが走る
+- [ ] `deploy.yml` から、移行のブランチ（`feat/cloudflare-api`）の行を消す
+- [ ] stg のルートを `wrangler.jsonc` から消す
+- [ ] `server/`・`nginx/`・`docker-compose.yml`・`web/Dockerfile`・`docs/letsencrypt-setup.md` を消し、README を直す
+
+**PR のマージ（人が行う）：** PR #368 と #369 を main にマージする。マージした後、GitHub Actions の一覧で workflow の名前が「Deploy to Cloudflare」になる（それまでは、昔あった同じファイル名の「Deploy to Sakra Cloud」と表示される）。
+
+**Cloudflare の片付け（人が行う）：**
+
+- [ ] **DNS**：`ohgetsu.com` の A レコード（`163.43.158.95`）を、AAAA `100::`（Proxied）に変える。さくらの VM を解約した後に、その IP アドレスが他人に割り当てられても、ohgetsu.com がそこを指さないようにするため
+- [ ] **DNS**：`stg` の AAAA レコードを消す
+- [ ] **Access**：`ohgetsu admin` の Destinations から、`stg.ohgetsu.com` の 2 つを消す
+
+**さくらの片付け（人が行う）：**
+
+- [ ] 最後の dump（D-1）と、オブジェクトストレージの画像を手元に保管する
+- [ ] オブジェクトストレージのアクセスキーを無効にする（古い Docker イメージに焼き込まれているため、キーそのものを無効にする）
+- [ ] VM・ディスク・パケットフィルタ・オブジェクトストレージ・コンテナレジストリを削除し、解約する
+
+**GitHub の片付け（人が行う）：** 使わなくなった Secrets を消す（`SAKURA_*`・`NEXT_PUBLIC_BASIC_AUTH_*`・`DB_USER`・`DB_PASSWORD`）。
 
 ---
 
