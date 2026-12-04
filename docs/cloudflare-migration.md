@@ -254,25 +254,37 @@ npx wrangler r2 object delete ohgetsu-images/test.png --remote
 
 **なぜ：** main に push したとき、GitHub Actions が自動でテストし、Workers にデプロイし、D1 に migration を流すようにします。GitHub のサーバーには B-1 のログインが無いので、代わりに「この操作だけしてよい」という鍵（API トークン）を渡します。権限を必要な分だけに絞っておけば、万一漏れても被害はその範囲に収まります。
 
-1. ダッシュボード → 右上の人のアイコン → **My Profile** → 左の **API Tokens** → **Create Token**
-2. テンプレートの一覧から **Edit Cloudflare Workers** の **Use template** を押す
-3. **Permissions** に 1 行足す：**Add more** → `Account` ／ `D1` ／ `Edit`
-   - **なぜ：** テンプレートには、Workers のデプロイと、ルートの設定に要る権限は入っています。ただ、D1 に migration を流す権限が入っていないため
-4. **Account Resources**：`Include` ／ **Xtimmune のアカウント**（`All accounts` にしない）
-5. **Zone Resources**：`Include` ／ `Specific zone` ／ **`ohgetsu.com`**（`All zones` にしない）
-   - **なぜ絞るか：** 同じアカウントに xt-site-l022 など会社のほかのサイトがあるため。このトークンで触れるのを ohgetsu だけにしておきます
-6. **Client IP Address Filtering** は空欄のまま。**TTL** も空欄（期限なし）で構いません
+1. ダッシュボード → 右上の人のアイコン → **Profile** → 左の **API credentials** → **API tokens** → **Create Token**
+2. **Token name**：`ohgetsu-github-deploy`（後で一覧を見たとき、何の鍵か分かるように）
+3. **Policies** の一覧から **Edit Cloudflare Workers** を押す。中身が 3 つの policy（Zone・Account・User）に分かれて入るので、それぞれ鉛筆のアイコンで直す
+   - **Zone policy**：`Include` ／ `Specific zone` ／ **`ohgetsu.com`**。権限は Workers Routes の Edit だけ（そのまま）
+   - **Account policy**：対象を **Xtimmune のアカウント**（2026-12 時点の名前は「R_nakadoi@xtimmune.com's Account」。会社の `demo.xtimmune.com` も載っているアカウント）にする。**Developer Platform** を開き、チェックを次のとおりにする（右上の数が **5/64** になる）
+
+     | 権限 | どうするか | 理由 |
+     | --- | --- | --- |
+     | D1 | **Edit を足す** | migration を流すため（テンプレートに入っていない） |
+     | Workers Scripts | Edit のまま | web と API の Worker をデプロイするため |
+     | Workers R2 Storage | Edit のまま | API の Worker が R2 につながっているため |
+     | Workers Observability | Edit のまま | 両方の Worker でログの記録を有効にしているため |
+     | Workers Tail | Read のまま | 本番のログを見るため |
+     | **Cloudflare Pages** | **外す** | ohgetsu は使わない。残すと、同じアカウントにある会社の Pages のサイトを書き換えられる |
+     | Containers・Workers Agents Configuration・Workers Builds Configuration・Workers KV Storage | **外す** | ohgetsu は使わない（ビルドは GitHub Actions で行い、KV も使っていない） |
+
+     Developer Platform の外にある **Account Settings** の Read は、そのまま残す（wrangler がアカウントの情報を読むため）
+   - **User policy**：User Details と Memberships の Read だけ（そのまま）。**API Tokens にはチェックを入れない**（入れると、このトークンで新しいトークンを作れてしまう）
+   - **なぜ絞るか：** Zone はゾーンごとに絞れますが、Account policy はアカウント全体が対象になります。同じアカウントには会社のほかのサイトもあるので、使わない権限は外しておきます
+4. **Token expiration** は **No expiration**、**Client IP address filtering** は空欄のまま
    - GitHub Actions のサーバーの IP アドレスは毎回変わるので、IP では絞れません
    - 期限を付ける場合は、切れた日にデプロイが失敗するので、カレンダーに入れておいてください
-7. **Continue to summary** → 内容を確かめて **Create Token**
-8. 表示されたトークンを**その場でコピー**する。**この画面を閉じると、二度と表示されません**（なくしたら作り直す）
+5. **Continue to summary** で、上の内容になっているかを確かめて **Create Token**
+6. 表示されたトークンを**その場でコピー**する。**この画面を閉じると、二度と表示されません**（なくしたら作り直す）
    - 画面に出る `curl ... /user/tokens/verify` のコマンドを手元で実行し、`"status": "active"` が出れば有効です
-9. GitHub のリポジトリ → **Settings** → **Secrets and variables** → **Actions** → **New repository secret** で、2 つ登録する
+7. GitHub のリポジトリ → **Settings** → **Secrets and variables** → **Actions** → **New repository secret** で、2 つ登録する
 
    | Name | Secret |
    | --- | --- |
-   | `CLOUDFLARE_API_TOKEN` | 8 でコピーしたトークン |
-   | `CLOUDFLARE_ACCOUNT_ID` | Xtimmune の Account ID（B-1 の `wrangler whoami`、またはダッシュボードのドメインの Overview の右下にある） |
+   | `CLOUDFLARE_API_TOKEN` | 6 でコピーしたトークン |
+   | `CLOUDFLARE_ACCOUNT_ID` | `a4e8ef0447fdd0ccab2578209bee9ef8`（`npx wrangler whoami` でも出る） |
 
 - トークンは、チャット・Issue・コミットに**貼らない**でください。貼ってしまったら、API Tokens の画面で **Roll**（作り直し）か削除をします
 - このトークンは、**作った人の Cloudflare のアカウントに結びつきます**。作った人が会社のアカウントから外れると、トークンも使えなくなり、デプロイが止まります。そのときは、別の人が作り直して Secret を差し替えます
