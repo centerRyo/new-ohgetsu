@@ -53,15 +53,8 @@ const Ingredients = memo(({ register }: Props) => {
                     gap={4}
                   >
                     <Image
-                      loader={() =>
-                        `${process.env.NEXT_PUBLIC_BACKEND_URL}${
-                          option?.pic ?? ''
-                        }`
-                      }
                       unoptimized
-                      src={`${process.env.NEXT_PUBLIC_BACKEND_URL}${
-                        option?.pic ?? ''
-                      }`}
+                      src={option?.pic ?? ''}
                       alt={option.label}
                       width='100'
                       height='100'
