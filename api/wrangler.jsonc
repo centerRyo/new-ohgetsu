@@ -5,8 +5,9 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   // workers.dev の URL を使うと Cloudflare Access を通らずに API に届いてしまうので閉じる。
-  // 本番のルート（ohgetsu.com/api/*）は切り替えの日に付ける（計画の Phase 4）。
   "workers_dev": false,
+  // 切り替えまでは stg.ohgetsu.com だけで動かす。本番のルート（ohgetsu.com/api/*）は切り替えの日に足す
+  "routes": [{ "pattern": "stg.ohgetsu.com/api/*", "zone_name": "ohgetsu.com" }],
   "preview_urls": false,
   "observability": { "enabled": true },
   "d1_databases": [
