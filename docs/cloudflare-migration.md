@@ -9,8 +9,9 @@
 | A. ドメインを Cloudflare に移す | 人 | 中身はさくらのまま。メールも今までどおり。ただし、切り替えた直後は、Cloudflare の証明書が発行されるまで https がエラーになることがある（A-5）。www.ohgetsu.com がサイトに転送されるようになる |
 | B. D1・R2・Access を作る | 人 | `/admin` の手前に Access のログインが増える（Basic 認証もそのまま残る） |
 | C. 手元で動きを確かめる | 人 | なし |
-| D. データを移す | 人と Claude | 練習の間はなし。本番の D1 と R2 に入れるのは切り替えのとき |
-| E. 切り替える | 人と Claude | 数時間だけ止める（詳しい手順は後で足す） |
+| D. データを移す | 人と Claude | なし。本番の D1 と R2 は、切り替えまでどこからも使われていない |
+| E. ステージングで通して確かめる | 人と Claude | なし（`stg.ohgetsu.com` で、新しい web と API を本物のデータで動かす） |
+| F. 切り替える | 人と Claude | 数時間だけ止める（詳しい手順は後で足す） |
 | 補足. さくらの VM を守る | 人 | なし（Postgres のポートを外から塞ぐ） |
 
 ---
@@ -368,7 +369,7 @@ npx wrangler d1 execute ohgetsu --local --file=$HOME/Desktop/ohgetsu-migration/d
 - 手元の API（`npm run dev`）と本番の API（`https://ohgetsu.com/api/...`）の応答が一致する。ジャンル・食材・店の一覧、店の詳細、店ごとのメニュー、アレルギーでの絞り込み、メニューの詳細を比べる
   - 画像の URL のドメインと、メニューに付いた食材の**並び順**だけは違ってよい（並び順は、今の本番ももともと決めていない）
 
-本番の D1 に入れる（`--remote`）のは、E の切り替えのとき（管理画面での更新を止めた後に取った dump で）だけです。
+確かめ終わったら、同じファイルを本番の D1 にも入れて構いません（`--local` を `--remote` に変え、`--yes` を付ける）。本番の D1 は切り替えまでどこからも使われておらず、E のステージングで本物のデータを見るのに使います。切り替えのときに、管理画面での更新を止めた後に取った dump で、もう一度入れ直します（先に全部消すので、ステージングで書き込んだものは残りません）。
 
 ### D-3. 画像を R2 に移す
 
@@ -393,16 +394,55 @@ done
 
 ---
 
-## E. 切り替える（詳しい手順は後で足す）
+## E. ステージングで通して確かめる
 
-おおまかな流れだけを書いておきます。ステージング（`stg.ohgetsu.com`）で通して確かめた後に、詳しい手順を足します。
+**なぜ：** 手元（C）では、本物の Cloudflare の上で動かしたときの問題（Worker のサイズ、ルート、Access、R2 の独自ドメイン）は分かりません。切り替えの前に、本番と同じ Worker・D1・R2 を `stg.ohgetsu.com` に付けて、本物のデータで通して動かします。
+
+**しくみ：** ステージング用に別の Worker や D1 は作りません。切り替えの後に本番で使うものを、先に `stg.ohgetsu.com` にだけ付けておきます（`web/wrangler.jsonc` と `api/wrangler.jsonc` の `routes`）。切り替えでは、そこに `ohgetsu.com` のルートを足すだけです。ステージングで確かめたものが、そのまま本番になります。
+
+- **デプロイ：** `.github/workflows/deploy.yml` が、テストを通してから D1 の migration・API・web の順に出します。切り替えまでは、移行のブランチ（`feat/cloudflare-api`）への push でも動きます
+- **API の URL：** web は API を相対パスの `/api` で呼びます（ビルド時の `NEXT_PUBLIC_BACKEND_URL=/api`）。同じドメインの `/api/*` は API の Worker に届くので、同じビルドが stg でも本番でも動きます
+- **気をつけること：** ステージングの管理画面で書き込むと、本番の D1 と R2 に入ります。D1 は切り替えのときに入れ直すので残りませんが、R2 に上げた画像は残ります（害はありません）
+
+### E-1. stg.ohgetsu.com の DNS レコードを作る
+
+**DNS** → **Records** → **Add record**：Type `AAAA`、Name `stg`、IPv6 address `100::`、**Proxied**
+
+- **なぜ `100::` か：** `stg.ohgetsu.com` の通信は、Cloudflare の中で Worker が受け取るので、その先のサーバーはありません。`100::` は「どこにも届かない」ことを表す決まった値で、Worker だけで動くドメインに使う定番の書き方です。Proxied にしないと、通信が Cloudflare を通らず、Worker に届きません
+
+### E-2. ステージングの管理画面も Access で守る
+
+**Zero Trust** → **Access** → **Applications** → `ohgetsu admin` を開き、守る場所（Destinations）に次の 2 つを足します。
+
+- `stg.ohgetsu.com` ／ パス `admin`
+- `stg.ohgetsu.com` ／ パス `api/admin`
+
+**なぜ同じアプリに足すか：** API は、Access の通行証が `ohgetsu admin` の AUD 宛てかを確かめます。別のアプリを作ると AUD が変わり、ステージングの管理画面から API に書き込めなくなります。
+
+Access を足す前でも、`stg.ohgetsu.com/api/admin/*` は通行証が無いので 403 を返し、書き込めません。
+
+### E-3. 通して確かめる
+
+- [ ] 公開の画面（トップ・検索・店・メニュー・ブログ）が出る。店とメニューの画像が出る
+- [ ] `https://stg.ohgetsu.com/admin/restaurants` で Access のログインが出て、ログイン後に管理画面が使える
+- [ ] 店とメニューの作成・編集・削除、画像の差し替え、PDF の取り込みができる
+- [ ] `https://stg.ohgetsu.com/api/...` の応答が、本番（さくら）の API と一致する（D-2 と同じ比べ方）
+
+2026-12-04 に、デプロイ（web は圧縮後 1.71MB で、無料プランの 3MB に収まった）、本番の D1 へのデータの投入、公開の API の応答が本番と一致すること、`/api/admin/*` が通行証無しでは 403 になることを確かめました。
+
+---
+
+## F. 切り替える（詳しい手順は後で足す）
+
+おおまかな流れだけを書いておきます。
 
 1. 管理画面での更新を止める
 2. D-1・D-2（`--remote` で本番の D1 に入れる）・D-3 を流し直す
-3. Workers を `ohgetsu.com/*` と `ohgetsu.com/api/*` に付ける。これで、通信がさくらではなく Workers に届くようになる
+3. `web/wrangler.jsonc` と `api/wrangler.jsonc` の `routes` に `ohgetsu.com/*` と `ohgetsu.com/api/*` を足して、デプロイする。これで、通信がさくらではなく Workers に届くようになる
 4. 公開の画面・検索・画像・ブログ・`/admin`（Access のログインが出ること）・店の作成と更新・PDF の取り込みを確かめる
 5. **SSL/TLS** → **Edge Certificates** → **Always Use HTTPS** を ON にする（A-4 の 3 を参照）
 6. 戻すとき：Workers のルートを外せば、さくらに戻る（さくらの DB は、更新を止めた時点のまま残っている）
+7. 落ち着いたら：PR を main にマージし、`deploy.yml` の移行のブランチの行を消す。さくら向けの workflow（`deploy-*.yml`）も消す（残すと、main への push のたびに古い仕組みでさくらにデプロイされる）
 
 ---
 
