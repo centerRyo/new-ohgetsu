@@ -8,6 +8,10 @@ on:
       - main
       # 切り替えまでの間、移行のブランチからステージングに出すため。main にマージしたら消す
       - feat/cloudflare-api
+    # 説明の文書だけを変えたときは出さない
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_dispatch:
 
 # デプロイが重なって、古いものが後から上書きしないようにする
