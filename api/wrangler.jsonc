@@ -6,8 +6,11 @@
   "compatibility_flags": ["nodejs_compat"],
   // workers.dev の URL を使うと Cloudflare Access を通らずに API に届いてしまうので閉じる。
   "workers_dev": false,
-  // 切り替えまでは stg.ohgetsu.com だけで動かす。本番のルート（ohgetsu.com/api/*）は切り替えの日に足す
-  "routes": [{ "pattern": "stg.ohgetsu.com/api/*", "zone_name": "ohgetsu.com" }],
+  // 本番（ohgetsu.com）とステージング（stg.ohgetsu.com）。stg は片付けのときに外す
+  "routes": [
+    { "pattern": "stg.ohgetsu.com/api/*", "zone_name": "ohgetsu.com" },
+    { "pattern": "ohgetsu.com/api/*", "zone_name": "ohgetsu.com" },
+  ],
   "preview_urls": false,
   "observability": { "enabled": true },
   "d1_databases": [

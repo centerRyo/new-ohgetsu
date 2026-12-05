@@ -8,9 +8,12 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
-  // 切り替えまでは stg.ohgetsu.com だけで動かす。本番のルート（ohgetsu.com/*）は切り替えの日に足す
+  // 本番（ohgetsu.com）とステージング（stg.ohgetsu.com）。stg は片付けのときに外す
   // （/api/* はより具体的な API の Worker のルートが優先される）
-  "routes": [{ "pattern": "stg.ohgetsu.com/*", "zone_name": "ohgetsu.com" }],
+  "routes": [
+    { "pattern": "stg.ohgetsu.com/*", "zone_name": "ohgetsu.com" },
+    { "pattern": "ohgetsu.com/*", "zone_name": "ohgetsu.com" }
+  ],
   // workers.dev の URL では Access がかからないので、使わない
   "workers_dev": false,
   "preview_urls": false,
