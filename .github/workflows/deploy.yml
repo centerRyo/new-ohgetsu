@@ -1,0 +1,84 @@
+name: Deploy to Cloudflare
+
+# main に push したら、テストを通したうえで API（D1 の migration を含む）と web を Cloudflare Workers に出す。
+# 切り替えまでは、Workers は stg.ohgetsu.com にだけ付いている（各 wrangler.jsonc の routes）。
+on:
+  push:
+    branches:
+      - main
+      # 切り替えまでの間、移行のブランチからステージングに出すため。main にマージしたら消す
+      - feat/cloudflare-api
+    # 説明の文書だけを変えたときは出さない
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+# デプロイが重なって、古いものが後から上書きしないようにする
+concurrency:
+  group: deploy-cloudflare
+  cancel-in-progress: false
+
+env:
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: api/package-lock.json
+
+      - run: npm ci
+      - run: npm run types-check
+      - run: npm run lint
+      - run: npm test
+
+      # Worker より先に migration を流す（新しいコードが新しい列を使っても動くように）
+      - name: Apply D1 migrations
+        run: npx wrangler d1 migrations apply ohgetsu --remote
+
+      - name: Deploy API
+        run: npx wrangler deploy
+
+  web:
+    # 新しい API が出てから web を出す（web が新しい API を呼んでも動くように）
+    needs: api
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+      - run: npm run types-check
+      - run: npm run lint
+      - run: npm test
+
+      - name: Build
+        run: npx opennextjs-cloudflare build
+        env:
+          # API は同じドメインの /api にある。相対パスにしておけば、stg でも本番でも同じビルドが使える
+          NEXT_PUBLIC_BACKEND_URL: /api
+          NEXT_PUBLIC_GOOGLE_ANALYTICS_ID: ${{ secrets.NEXT_PUBLIC_GOOGLE_ANALYTICS_ID }}
+
+      - name: Deploy web
+        run: npx opennextjs-cloudflare deploy

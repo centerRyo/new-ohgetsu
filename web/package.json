@@ -17,7 +17,9 @@
     "generate-types": "node ./scripts/ApiTypeGenerator.mjs",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
     "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
-    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts",
+    "predev": "node ./scripts/copy-pdf-worker.mjs",
+    "prebuild": "node ./scripts/copy-pdf-worker.mjs"
   },
   "dependencies": {
     "@chakra-ui/react": "^3.34.0",
@@ -27,6 +29,7 @@
     "gray-matter": "^4.0.3",
     "next": "^16.4.6",
     "next-mdx-remote-client": "^2.0.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.3.0",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.91.0",

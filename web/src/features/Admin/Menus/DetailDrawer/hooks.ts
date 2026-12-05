@@ -32,7 +32,8 @@ export const useHandler = ({
   // menuが存在する場合、プレビュー画像としてmenu.picを表示する
   useEffect(() => {
     if (menu && menu.pic) {
-      setPreview((prev) => ({ ...prev, 'menus.0.pic': menu.pic }));
+      const pic = menu.pic;
+      setPreview((prev) => ({ ...prev, 'menus.0.pic': pic }));
 
       return;
     }

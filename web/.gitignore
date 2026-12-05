@@ -39,3 +39,6 @@ next-env.d.ts
 /.open-next/
 /.wrangler/
 .dev.vars*
+
+# pdfjs-dist の worker（scripts/copy-pdf-worker.mjs がコピーする）
+/public/pdf.worker.min.mjs
