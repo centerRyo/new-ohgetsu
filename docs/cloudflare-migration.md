@@ -570,17 +570,21 @@ curl -s https://ohgetsu.com/api/restaurants | grep -o 'https://[^/"]*' | sort -u
 
 **Cloudflare の片付け（人が行う）：**
 
-- [ ] **DNS**：`ohgetsu.com` の A レコード（`163.43.158.95`）を、AAAA `100::`（Proxied）に変える。さくらの VM を解約した後に、その IP アドレスが他人に割り当てられても、ohgetsu.com がそこを指さないようにするため
-- [ ] **DNS**：`stg` の AAAA レコードを消す
-- [ ] **Access**：`ohgetsu admin` の Destinations から、`stg.ohgetsu.com` の 2 つを消す
+- [x] **DNS**：`ohgetsu.com` の A レコード（`163.43.158.95`）を、AAAA `100::`（Proxied）に変える。さくらの VM を解約した後に、その IP アドレスが他人に割り当てられても、ohgetsu.com がそこを指さないようにするため
+- [x] **DNS**：`stg` の AAAA レコードを消す
+- [x] **Access**：`ohgetsu admin` の Destinations から、`stg.ohgetsu.com` の 2 つを消す
 
 **さくらの片付け（人が行う）：**
 
-- [ ] 最後の dump（D-1）と、オブジェクトストレージの画像を手元に保管する
-- [ ] オブジェクトストレージのアクセスキーを無効にする（古い Docker イメージに焼き込まれているため、キーそのものを無効にする）
-- [ ] VM・ディスク・パケットフィルタ・オブジェクトストレージ・コンテナレジストリを削除し、解約する
+- [x] 最後の dump（D-1）と、オブジェクトストレージの画像を手元に保管する（使われていた画像はすべて R2 にある。あわせて D1 を `wrangler d1 export ohgetsu --remote` で書き出した）
+- [x] オブジェクトストレージのアクセスキーを無効にする（古い Docker イメージに焼き込まれているため、キーそのものを無効にする）。バケットのパーミッションではなく、サイトのアクセスキーを使っていた
+- [x] VM・ディスク・パケットフィルタ・オブジェクトストレージ・コンテナレジストリを削除し、解約する
 
-**GitHub の片付け（人が行う）：** 使わなくなった Secrets を消す（`SAKURA_*`・`NEXT_PUBLIC_BASIC_AUTH_*`・`DB_USER`・`DB_PASSWORD`）。
+**GitHub の片付け（人が行う）：**
+
+- [x] 使わなくなった Secrets を消す（`SAKURA_*`・`NEXT_PUBLIC_BASIC_AUTH_*`・`DB_USER`・`DB_PASSWORD`）。残るのは `CLOUDFLARE_ACCOUNT_ID`・`CLOUDFLARE_API_TOKEN`・`NEXT_PUBLIC_GOOGLE_ANALYTICS_ID`
+
+**2026-12-05 に切り替え、2026-12-17 に片付けを終えた。** 本番は Cloudflare（Workers・D1・R2・Access）だけで動いている。
 
 ---
 
