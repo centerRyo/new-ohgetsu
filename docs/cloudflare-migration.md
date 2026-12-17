@@ -561,10 +561,10 @@ curl -s https://ohgetsu.com/api/restaurants | grep -o 'https://[^/"]*' | sort -u
 
 **コードの片付け（Claude が `feat/cloudflare-api` で行う）：**
 
-- [ ] さくら向けの workflow（`deploy-web.yml`・`deploy-server.yml`・`deploy-nginx-db.yml`）と `server.yml` を消す。**main にマージする前に消すこと。** 残したままマージすると、main への push でさくらに古い仕組みのデプロイが走る
-- [ ] `deploy.yml` から、移行のブランチ（`feat/cloudflare-api`）の行を消す
-- [ ] stg のルートを `wrangler.jsonc` から消す
-- [ ] `server/`・`nginx/`・`docker-compose.yml`・`web/Dockerfile`・`docs/letsencrypt-setup.md` を消し、README を直す
+- [x] さくら向けの workflow（`deploy-web.yml`・`deploy-server.yml`・`deploy-nginx-db.yml`）と `server.yml` を消す。**main にマージする前に消すこと。** 残したままマージすると、main への push でさくらに古い仕組みのデプロイが走る
+- [x] `deploy.yml` から、移行のブランチ（`feat/cloudflare-api`）の行を消す
+- [x] stg のルートを `wrangler.jsonc` から消す（ルートが Workers から実際に外れるのは、main にマージした後のデプロイのとき）
+- [x] `server/`・`nginx/`・`docker-compose.yml`・`web/Dockerfile`・`docs/letsencrypt-setup.md` を消し、README を直す
 
 **PR のマージ（人が行う）：** PR #368 と #369 を main にマージする。マージした後、GitHub Actions の一覧で workflow の名前が「Deploy to Cloudflare」になる（それまでは、昔あった同じファイル名の「Deploy to Sakra Cloud」と表示される）。
 
