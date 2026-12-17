@@ -1,13 +1,10 @@
 name: Deploy to Cloudflare
 
 # main に push したら、テストを通したうえで API（D1 の migration を含む）と web を Cloudflare Workers に出す。
-# 切り替えまでは、Workers は stg.ohgetsu.com にだけ付いている（各 wrangler.jsonc の routes）。
 on:
   push:
     branches:
       - main
-      # 切り替えまでの間、移行のブランチからステージングに出すため。main にマージしたら消す
-      - feat/cloudflare-api
     # 説明の文書だけを変えたときは出さない
     paths-ignore:
       - 'docs/**'
