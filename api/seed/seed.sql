@@ -1,5 +1,4 @@
--- 手元の D1 に入れる初期データ（server/prisma/seed.ts と同じ内容）。
--- 本番のデータは Postgres から移すので、本番には流さない。
+-- 手元の D1 に入れる初期データ。本番には流さない。
 -- 流し方: npm run db:seed:local
 DELETE FROM menu_ingredients;
 DELETE FROM menus;
