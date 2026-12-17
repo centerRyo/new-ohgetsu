@@ -350,6 +350,8 @@ ssh <user>@163.43.158.95 'docker exec ohgetsu-db sh -c '\''pg_dump -U "$POSTGRES
 
 ### D-2. D1 用の SQL に変えて、手元の D1 で確かめる
 
+変換のスクリプト（`api/scripts/convert-pg-dump.mjs`）は、移行が終わったので消した。見るときは `git show ec7e802:api/scripts/convert-pg-dump.mjs` で取り出せる。
+
 ```sh
 cd api
 node scripts/convert-pg-dump.mjs ~/Desktop/ohgetsu-migration/dump-YYYYMMDD.sql ~/Desktop/ohgetsu-migration/d1-YYYYMMDD.sql
