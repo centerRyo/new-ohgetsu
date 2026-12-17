@@ -60,7 +60,6 @@
     "sass": "^1.91.0",
     "sass-loader": "^16.0.7",
     "swagger-typescript-api": "^13.12.2",
-    "ts-node": "^10.9.2",
     "typescript": "6.0.3",
     "vitest": "^5.0.4",
     "wrangler": "^4.170.0"
