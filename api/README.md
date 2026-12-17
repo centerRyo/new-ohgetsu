@@ -1,7 +1,7 @@
 # api
 
 ohgetsu の API。Cloudflare Workers で動かす（Hono・Drizzle・D1・R2）。
-NestJS の `server/` を置き換えるもので、URL は同じ `/api/*`。
+さくらのクラウドで動かしていた NestJS の API（`server/`。今は消した）を置き換えたもので、URL は同じ `/api/*`。
 
 | パス | 誰が使えるか |
 | --- | --- |
