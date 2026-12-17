@@ -27,7 +27,8 @@ export const useHandler = ({
   // restaurantが存在する場合、プレビュー画像としてrestaurant.picを表示する
   useEffect(() => {
     if (restaurant && restaurant.pic) {
-      setPreview((prev) => ({ ...prev, pic: restaurant.pic }));
+      const pic = restaurant.pic;
+      setPreview((prev) => ({ ...prev, pic }));
     }
   }, [restaurant]);
 

@@ -2,6 +2,7 @@ import { toaster } from '@/components/toaster';
 import { api } from '@/lib/swagger-client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toCreateMenuDto } from './convert';
+import { extractTextItemsByPage } from './extract';
 import { PdfImportState } from './index.d';
 
 /** アップロード可能なPDFの上限サイズ(10MB) */
@@ -93,7 +94,9 @@ export const useHandler = ({ restaurantId, file }: UseHandlerArgs) => {
       );
     }, PARSE_PROGRESS_TICK_MS);
     try {
-      const { data } = await api.menus.menusControllerParsePdf({ file });
+      // PDF の文字はブラウザで取り出し、表の組み立てだけを API に任せる
+      const pages = await extractTextItemsByPage(file);
+      const { data } = await api.menus.menusControllerParsePdf({ pages });
       setParseProgress(100);
       setState({
         rows: data.menus,

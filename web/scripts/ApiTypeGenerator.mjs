@@ -7,7 +7,11 @@ const GEN_FILE_DIR = 'src/types/generated';
 async function main() {
   await generateApi({
     name: 'Api.ts',
-    url: 'http://localhost:8888/api-json',
+    // api/ の Worker（npm run dev）が返す OpenAPI から作る
+    url: 'http://localhost:8888/api/api-json',
+    // メソッドをパスの先頭ではなくタグで分ける。/admin/restaurants も
+    // api.restaurants.* になり、NestJS のときと呼び出し方が変わらない
+    moduleNameFirstTag: true,
     output: path.resolve(process.cwd(), GEN_FILE_DIR),
 
     primitiveTypeConstructs: () => ({

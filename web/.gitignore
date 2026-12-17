@@ -34,3 +34,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# cloudflare
+/.open-next/
+/.wrangler/
+.dev.vars*
+
+# pdfjs-dist の worker（scripts/copy-pdf-worker.mjs がコピーする）
+/public/pdf.worker.min.mjs

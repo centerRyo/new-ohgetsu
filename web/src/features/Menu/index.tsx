@@ -117,10 +117,7 @@ export const Menu = ({ menuId, searchConditions }: Props) => {
                 className={styles.ingredient}
                 key={ingredient.id}
               >
-                <Image
-                  src={`${process.env.NEXT_PUBLIC_BACKEND_URL}${ingredient.pic}`}
-                  alt={ingredient.name}
-                />
+                <Image src={ingredient.pic} alt={ingredient.name} />
                 <Text fontWeight='bold'>{ingredient.name}</Text>
               </Flex>
             ))}
