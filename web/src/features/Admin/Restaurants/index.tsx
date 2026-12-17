@@ -30,7 +30,7 @@ export const RestaurantsAdmin = () => {
   const { handleClickMenuManagement } = useMenusNavigation();
 
   const { data, error, isLoading, mutate } = useSWR('/admin/restaurants', () =>
-    api.restaurants.restaurantsControllerFind({ withDeleted: true })
+    api.restaurants.restaurantsControllerFindForAdmin()
   );
 
   const restaurants = data?.data ?? [];
