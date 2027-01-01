@@ -58,7 +58,7 @@
     "pathpida": "^0.26.1",
     "prettier": "^3.4.2",
     "sass": "^1.91.0",
-    "sass-loader": "^16.0.7",
+    "sass-loader": "^17.2.0",
     "swagger-typescript-api": "^13.12.2",
     "typescript": "6.0.3",
     "vitest": "^5.0.4",
