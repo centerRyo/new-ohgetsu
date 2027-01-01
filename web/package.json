@@ -50,7 +50,7 @@
     "@typescript-eslint/eslint-plugin": "^8.71.0",
     "@typescript-eslint/parser": "^8.74.0",
     "eslint": "^9.0.0",
-    "eslint-config-next": "^16.2.7",
+    "eslint-config-next": "^16.5.3",
     "eslint-config-prettier": "^10.0.0",
     "eslint-plugin-react": "^7.37.5",
     "jsdom": "^29.1.1",
